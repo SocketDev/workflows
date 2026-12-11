@@ -1,0 +1,204 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { createServer, type IncomingMessage } from 'node:http'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { expect, onTestFinished, test } from 'vitest'
+import { repoRoot } from '../../../../../scripts/paths/repo.mts'
+import { temporaryRepo } from '../../../../helpers/repo.mts'
+
+const execute = promisify(execFile)
+const action = path.join(repoRoot, '.github/actions/cache-downloads/main.cjs')
+const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+
+async function body(req: IncomingMessage) {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+async function cacheService() {
+  const blobs = new Map<string, Buffer>()
+  const finalized = new Set<string>()
+  const methods: string[] = []
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url!, base)
+    if (url.pathname.startsWith('/blob/')) {
+      const key = url.pathname.slice('/blob/'.length)
+      if (req.headers.authorization) {
+        res.writeHead(403).end()
+      } else if (req.method === 'PUT') {
+        blobs.set(key, await body(req))
+        res.writeHead(201).end()
+      } else {
+        res.end(blobs.get(key))
+      }
+      return
+    }
+    if (req.headers.authorization !== 'Bearer fixture') {
+      res.writeHead(401).end()
+      return
+    }
+    const endpoint = '/twirp/github.actions.results.api.v1.CacheService/'
+    if (req.method !== 'POST' || !url.pathname.startsWith(endpoint)) {
+      res.writeHead(404).end()
+      return
+    }
+    const method = url.pathname.slice(endpoint.length)
+    methods.push(method)
+    const { key, size_bytes } = JSON.parse((await body(req)).toString())
+    const blob = base + '/blob/' + key
+    switch (method) {
+      case 'GetCacheEntryDownloadURL':
+        res.end(
+          JSON.stringify({
+            ok: finalized.has(key),
+            matched_key: key,
+            signed_download_url: blob,
+          }),
+        )
+        break
+      case 'CreateCacheEntry':
+        res.end(JSON.stringify({ ok: true, signed_upload_url: blob }))
+        break
+      case 'FinalizeCacheEntryUpload': {
+        const ok = blobs.get(key)?.length === Number(size_bytes)
+        if (ok) finalized.add(key)
+        res.end(JSON.stringify({ ok }))
+        break
+      }
+      default:
+        res.writeHead(404).end()
+    }
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected TCP')
+  const base = 'http://127.0.0.1:' + address.port
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  )
+  return { base, blobs, methods }
+}
+
+test('restores downloads only after verifying their hashes', { timeout: 30_000 }, async () => {
+  const { root, locks } = await temporaryRepo()
+  const { base, blobs, methods } = await cacheService()
+  const node = 'node-v26.15.0-linux-x64.tar.xz'
+  const wheel = 'zizmor-1.33.1-py3-none-any.whl'
+  const nodeBytes = Buffer.from('sample node archive')
+  const wheelBytes = Buffer.from('sample wheel')
+  await fs.mkdir(locks)
+  await fs.writeFile(
+    path.join(locks, 'zizmor.txt'),
+    `zizmor==1.33.1 --hash=sha256:${sha(wheelBytes)} # https://files.pythonhosted.org/packages/${wheel}\n`,
+  )
+  async function run(
+    mode: string,
+    temp: string,
+    cacheMode = 'write',
+    selection: Record<string, string> = {},
+  ) {
+    await fs.mkdir(temp, { recursive: true })
+    return execute(process.execPath, [action], {
+      env: {
+        PATH: process.env.PATH,
+        RUNNER_OS: process.env.RUNNER_OS,
+        INPUT_MODE: mode,
+        // The action must ignore local interpreter settings on every run.
+        PYTHONHOME: path.join(root, 'missing-python-home'),
+        ACTIONS_CACHE_MODE: cacheMode,
+        RUNNER_TEMP: temp,
+        WORKFLOW_TOOLS: root,
+        LINTERS: 'zizmor',
+        NODE_ARCHIVE: node,
+        NODE_SHA256: sha(nodeBytes),
+        ACTIONS_RUNTIME_TOKEN: 'fixture',
+        ACTIONS_RESULTS_URL: base + '/runner/',
+        GITHUB_OUTPUT: path.join(root, 'output'),
+        ...selection,
+      },
+    })
+  }
+
+  const cold = path.join(root, 'cold')
+  await run('restore', cold, 'write-only')
+  expect(methods).toEqual([])
+  const output = path.join(root, 'output')
+  expect(await fs.readFile(output, 'utf8')).toBe('save=true\n')
+  await fs.unlink(output)
+  await run('restore', cold, 'read')
+  expect(await fs.readdir(cold)).toEqual([])
+  await fs.writeFile(path.join(cold, node), nodeBytes)
+  await fs.mkdir(path.join(cold, 'linter-wheels'))
+  await fs.writeFile(path.join(cold, 'linter-wheels', wheel), wheelBytes)
+  methods.length = 0
+  await run('save', cold, 'read')
+  expect(methods).toEqual([])
+  await run('save', cold, 'write-only')
+  expect(blobs.size).toBe(2)
+
+  const warm = path.join(root, 'warm')
+  await run('restore', warm)
+  await expect(fs.stat(output)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readFile(path.join(warm, node))).toEqual(nodeBytes)
+  expect(await fs.readFile(path.join(warm, 'linter-wheels', wheel))).toEqual(
+    wheelBytes,
+  )
+
+  // A later SkillSpector miss must preserve the early linter hit.
+  const skillWheel = 'skillspector-1-py3-none-any.whl'
+  await fs.writeFile(
+    path.join(locks, 'skillspector.txt'),
+    `skillspector==1 --hash=sha256:${sha(wheelBytes)} # https://files.pythonhosted.org/packages/${skillWheel}\n`,
+  )
+  const staged = path.join(root, 'staged')
+  await run('restore', staged, 'write', { NODE_ARCHIVE: '' })
+  expect((await fs.readdir(staged)).sort()).toEqual([
+    'linter-wheels',
+    'linter-wheels-hit',
+  ])
+  await run('restore', staged, 'write', { LINTERS: '', SKILLSPECTOR: 'true' })
+  await fs.mkdir(path.join(staged, 'skill-wheels'))
+  await fs.writeFile(path.join(staged, 'skill-wheels', skillWheel), wheelBytes)
+  methods.length = 0
+  await run('save', staged, 'write', { SKILLSPECTOR: 'true' })
+  expect(methods).toEqual(['CreateCacheEntry', 'FinalizeCacheEntryUpload'])
+  await run('restore', warm, 'read', { LINTERS: '', SKILLSPECTOR: 'true' })
+  expect(
+    await fs.readFile(path.join(warm, 'skill-wheels', skillWheel)),
+  ).toEqual(wheelBytes)
+
+  // The alternate platform name has the same length and identical wheel bytes.
+  const alternate = wheel.replace('any.whl', 'win.whl')
+  const key = [...blobs.keys()].find((name) => name.startsWith('socket-'))!
+  const original = blobs.get(key)!
+  blobs.set(
+    key,
+    Buffer.from(
+      original.toString('latin1').replaceAll(wheel, alternate),
+      'latin1',
+    ),
+  )
+  const renamed = path.join(root, 'renamed')
+  await run('restore', renamed)
+  await expect(
+    fs.stat(path.join(renamed, 'linter-wheels')),
+  ).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readFile(path.join(renamed, node))).toEqual(nodeBytes)
+
+  await fs.rename(
+    path.join(cold, 'linter-wheels', wheel),
+    path.join(cold, 'linter-wheels', alternate),
+  )
+  methods.length = 0
+  await fs.writeFile(path.join(cold, 'node-hit'), '')
+  await run('save', cold)
+  expect(methods).toEqual([])
+
+  for (const key of blobs.keys()) blobs.set(key, Buffer.from('damaged'))
+  const invalid = path.join(root, 'invalid')
+  await run('restore', invalid)
+  expect(await fs.readdir(invalid)).toEqual([])
+})

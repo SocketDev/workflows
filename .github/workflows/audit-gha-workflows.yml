@@ -4,24 +4,233 @@ on:
   push:
     branches: [master, main]
   merge_group: {}
+# A new PR revision replaces its older audit. Other events run independently.
+concurrency:
+  group: >-
+    socket-workflow-audit-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   zizmor:
     name: Audit GitHub Actions
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    # Pin the Linux amd64 image that supplies Python, pip, Git, curl and Bash.
+    container:
+      image: python:3.12.16-bookworm@sha256:1e779b7cd34cfa31225685e16e8a09af62eebdc4901ad95e9858c4764338b596
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: target
     steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install zizmor
-        run: pip install zizmor==1.30.1
-      - name: Run zizmor
+      # actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the event commit
+        working-directory: .
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -d .github ]; then
-            zizmor .github --gh-token "${GITHUB_TOKEN}" --min-severity medium
+          git init --quiet target
+          cd target
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # Give this fetch read access to private repositories.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - name: Select scanners
+        id: plan
+        run: |
+          linters=()
+          lint_files="$RUNNER_TEMP/lint-files"
+          git ls-files -z -- ':(glob)**/action.yml' ':(glob)**/action.yaml' \
+            ':(glob).github/workflows/*.yml' \
+            ':(glob).github/workflows/*.yaml' \
+            '.github/dependabot.yml' '.github/dependabot.yaml' > "$lint_files"
+          cp "$lint_files" "$RUNNER_TEMP/audit-files"
+          if [[ -s "$lint_files" ]]; then
+            linters+=(zizmor)
+            echo 'zizmor=true' >> "$GITHUB_OUTPUT"
           fi
+          git ls-files -z -- .github/workflows/actions.lock >> "$lint_files"
+          if [[ -s "$lint_files" ]]; then
+            linters+=(jactionlint)
+          fi
+          git ls-files -z -- SKILL.md '*/SKILL.md' > "$RUNNER_TEMP/skill-files"
+          if [[ -s "$RUNNER_TEMP/skill-files" ]]; then
+            echo 'skillspector=true' >> "$GITHUB_OUTPUT"
+          fi
+          echo "linters=${linters[*]}" >> "$GITHUB_OUTPUT"
+          git ls-files -z -- ':(glob)**/CLAUDE.md' ':(glob)**/CLAUDE.local.md' \
+            ':(glob)**/.claude/**' ':(glob)**/.claude-plugin/*.json' \
+            ':(glob)**/.mcp.json' ':(glob)**/mcp.json' \
+            ':(glob)**/.claude.json' > "$RUNNER_TEMP/claude-files"
+          if [[ -s "$RUNNER_TEMP/claude-files" ]]; then
+            echo 'agentshield=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check workflow input paths
+        if: steps.plan.outputs.linters
+        run: |
+          python3.12 -I - "$RUNNER_TEMP/lint-files" <<'PYTHON'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path.cwd()
+          names = Path(sys.argv[1]).read_bytes().split(b'\0')
+          inputs = {Path(os.fsdecode(name)) for name in names if name}
+          # zizmor also searches each input's ancestors for configuration.
+          parents = {parent for file in inputs for parent in file.parents}
+          for parent in parents:
+              for ext in ('yaml', 'yml'):
+                  inputs.add(parent / f'zizmor.{ext}')
+                  inputs.add(parent / '.github' / f'zizmor.{ext}')
+          for tool in ('actionlint', 'jactionlint'):
+              for ext in ('yaml', 'yml'):
+                  inputs.add(Path('.github') / f'{tool}.{ext}')
+          for file in sorted(inputs):
+              if not file.is_symlink() and not file.exists():
+                  continue
+              target = file.resolve()
+              if target == root / file:
+                  continue
+              if not target.is_relative_to(root) or (
+                  target.is_relative_to(root / '.git') or not target.is_file()
+              ):
+                  sys.exit(f'Expected a tracked workflow input: {file!r}')
+              subprocess.run([
+                  'git', '--literal-pathspecs', 'ls-files', '--error-unmatch',
+                  '--', target.relative_to(root),
+              ], check=True, stdout=subprocess.DEVNULL)
+          PYTHON
+      - name: Locate the scanner tools
+        if: >-
+          steps.plan.outputs.linters || steps.plan.outputs.skillspector || steps.plan.outputs.agentshield ||
+          github.repository == 'SocketDev/workflows'
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          # A ruleset checks out the repository under audit. Its scanner locks
+          # come from the revision of SocketDev/workflows that defined this job.
+          tools="$GITHUB_WORKSPACE/tools"
+          source=https://github.com/SocketDev/workflows.git
+          if [[ "$GITHUB_REPOSITORY" == 'SocketDev/workflows' &&
+                "$GITHUB_SHA" == "$WORKFLOW_SHA" ]]; then
+            source=$PWD
+          fi
+          git init --quiet "$tools"
+          git -C "$tools" fetch --no-tags --depth=1 "$source" "$WORKFLOW_SHA"
+          git -C "$tools" checkout --quiet --detach "$WORKFLOW_SHA"
+          echo "WORKFLOW_TOOLS=$tools" >> "$GITHUB_ENV"
+      # actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore linter wheels
+        id: linter_downloads
+        if: steps.plan.outputs.linters
+        uses: $/.github/actions/cache-downloads
+        with:
+          mode: restore
+        env:
+          LINTERS: ${{ steps.plan.outputs.linters }}
+      - name: Install workflow scanners
+        if: steps.plan.outputs.linters
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        env:
+          LINTERS: ${{ steps.plan.outputs.linters }}
+        run: |
+          read -ra tools <<< "$LINTERS"
+          bash scripts/install-scanners.sh "${tools[@]}"
+      - name: Check workflow syntax
+        if: steps.plan.outputs.linters
+        run: |
+          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
+          # Exit 255 stops xargs before it starts another batch of files.
+          xargs -0 sh -c '"$@" || exit 255' _ jactionlint \
+            --profile=correctness --shellcheck= --min-severity=error -- \
+            < "$RUNNER_TEMP/lint-files"
+      - name: Audit workflow security
+        if: steps.plan.outputs.zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
+          xargs -0 sh -c '"$@" || exit 255' _ zizmor \
+            --gh-token "$GH_TOKEN" --min-severity medium -- \
+            < "$RUNNER_TEMP/audit-files"
+      # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Read the pinned Node.js release
+        if: >-
+          steps.plan.outputs.agentshield ||
+          github.repository == 'SocketDev/workflows'
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        run: |
+          read -r checksum archive < .config/node-linux-x64.sha256
+          [[ "$checksum" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          [[ "$archive" =~ ^node-v26\.[0-9]+\.[0-9]+-linux-x64\.tar\.xz$ ]] || exit 1
+          echo "NODE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+          echo "NODE_SHA256=$checksum" >> "$GITHUB_ENV"
+      - name: Restore Node and skill downloads
+        id: agent_downloads
+        if: env.NODE_ARCHIVE || steps.plan.outputs.skillspector
+        uses: $/.github/actions/cache-downloads
+        with:
+          mode: restore
+        env:
+          SKILLSPECTOR: ${{ steps.plan.outputs.skillspector }}
+      - name: Install verified Node.js
+        if: env.NODE_ARCHIVE
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ ! -f "$NODE_ARCHIVE" ]]; then
+            release=${NODE_ARCHIVE#node-}
+            version=${release%-linux-x64.tar.xz}
+            url="https://nodejs.org/dist/$version/$NODE_ARCHIVE"
+            curl -fsS --retry 3 "$url" -o "$NODE_ARCHIVE"
+          fi
+          printf '%s  %s\n' "$NODE_SHA256" "$NODE_ARCHIVE" | sha256sum -c -
+          tar -xJf "$NODE_ARCHIVE"
+          echo "$RUNNER_TEMP/${NODE_ARCHIVE%.tar.xz}/bin" >> "$GITHUB_PATH"
+      - name: Test scanner pins and maintenance scripts
+        if: github.repository == 'SocketDev/workflows'
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        run: |
+          node scripts/check-npm-lock.mts .
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Scan Claude configuration
+        if: steps.plan.outputs.agentshield
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        run: |
+          node scripts/check-npm-lock.mts security-tools
+          npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+          # Isolate Claude inputs from unrelated package locks.
+          config="$RUNNER_TEMP/claude-config"
+          node scripts/project-claude-files.mts "$GITHUB_WORKSPACE/target" \
+            "$RUNNER_TEMP/claude-files" "$config"
+          security-tools/node_modules/.bin/agentshield scan --path "$config"
+      - name: Install SkillSpector
+        if: steps.plan.outputs.skillspector
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        run: bash scripts/install-scanners.sh skillspector
+      - name: Scan tracked skills
+        if: steps.plan.outputs.skillspector
+        env:
+          OTEL_SDK_DISABLED: 'true'
+          LANGSMITH_TRACING: 'false'
+        run: |
+          # One process scans every skill. It can skip writing bytecode to disk.
+          "$RUNNER_TEMP/security-tools/bin/python" -I -B \
+            "$WORKFLOW_TOOLS/scripts/scan-skills.py" \
+            "$RUNNER_TEMP/skill-files" </dev/null
+      - name: Save verified downloads
+        if: steps.linter_downloads.outputs.save == 'true' || steps.agent_downloads.outputs.save == 'true'
+        uses: $/.github/actions/cache-downloads
+        with:
+          mode: save
+        env:
+          LINTERS: ${{ steps.plan.outputs.linters }}
+          SKILLSPECTOR: ${{ steps.plan.outputs.skillspector }}

@@ -1,0 +1,1 @@
+jactionlint==2.7.0 --hash=sha256:3c53b2003837f7d8edef28a88b3f4c7dcf7e3a3007594c3451c11ca3d7b3a717 # https://files.pythonhosted.org/packages/45/d1/06b86fba7303828e6f2861609d0c9e039d0bd237094a021c371913fe6db6/jactionlint-2.7.0-py3-none-manylinux_2_17_x86_64.whl
