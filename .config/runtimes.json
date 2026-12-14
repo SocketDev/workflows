@@ -1,0 +1,15 @@
+{
+  "node": {
+    "version": "26.15.0",
+    "linux-x64": {
+      "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"
+    }
+  },
+  "python": {
+    "version": "3.12.16",
+    "build": "20261201",
+    "linux-x64": {
+      "sha256": "9c494efad4224aa6f6ed2e0083ff26abd2a743c6698451fd99758974b453a617"
+    }
+  }
+}

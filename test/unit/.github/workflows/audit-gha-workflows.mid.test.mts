@@ -1,0 +1,237 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { expect, test } from 'vitest'
+import { repoRoot } from '../../../../scripts/paths/repo.mts'
+import { temporaryRepo } from '../../../helpers/repo.mts'
+import { workflowStep } from '../../../helpers/workflow.mts'
+
+test.each([
+  ['.github/CODEOWNERS', { linters: '' }],
+  ['.github/workflows/fixtures/metadata.yml', { linters: '' }],
+  [
+    'action.yml',
+    {
+      zizmor: 'true',
+      linters: 'zizmor jactionlint',
+    },
+  ],
+  [
+    'components/builder/action.yaml',
+    { zizmor: 'true', linters: 'zizmor jactionlint' },
+  ],
+  ['.github/workflows/actions.lock', { linters: 'jactionlint' }],
+  ['nested/skill with spaces/SKILL.md', { skillspector: 'true', linters: '' }],
+  ['CLAUDE.md', { agentshield: 'true', linters: '' }],
+  ['packages/one/.claude/settings.json', { agentshield: 'true', linters: '' }],
+  ['plugins/one/hooks/hooks.json', { agentshield: 'true', linters: '' }],
+  ['packages/two/mcp.json', { agentshield: 'true', linters: '' }],
+])('selects only the required scanners for %s', async (filename, expected) => {
+  const { root } = await temporaryRepo()
+  const candidate = path.join(root, filename)
+  mkdirSync(path.dirname(candidate), { recursive: true })
+  writeFileSync(candidate, '')
+  execFileSync('git', ['init', '-q'], { cwd: root })
+  execFileSync('git', ['add', '--', filename], { cwd: root })
+  const output = path.join(root, 'outputs')
+  execFileSync(
+    'bash',
+    ['-eo', 'pipefail', '-c', workflowStep('Select scanners').run],
+    {
+      cwd: root,
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, RUNNER_TEMP: root },
+    },
+  )
+  const results = readFileSync(output, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => line.split('='))
+  expect(Object.fromEntries(results)).toEqual(expected)
+  for (const [tool, list] of [
+    ['zizmor', 'audit-files'],
+    ['linters', 'lint-files'],
+    ['agentshield', 'claude-files'],
+    ['skillspector', 'skill-files'],
+  ]) {
+    const selected = readFileSync(path.join(root, list), 'utf8')
+    expect(selected).toBe(
+      expected[tool as keyof typeof expected] ? filename + '\0' : '',
+    )
+  }
+})
+
+test.each([
+  ['jactionlint', 'Check workflow syntax', 'lint-files'],
+  ['jactionlint', 'Check workflow policy and action references', 'lint-files'],
+  ['zizmor', 'Audit workflow security', 'audit-files'],
+])('%s stops after its first failed batch', async (tool, step, list) => {
+  const { root } = await temporaryRepo()
+  // Force two batches without creating an argument list larger than ARG_MAX.
+  writeFileSync(
+    path.join(root, 'xargs'),
+    '#!/bin/sh\nexec /usr/bin/xargs -n 1 "$@"',
+    {
+      mode: 0o755,
+    },
+  )
+  const stub = '#!/bin/sh\nprintf "%s\\n" "$@" >> "$RUNNER_TEMP/seen"\nexit 1'
+  writeFileSync(path.join(root, tool), stub, { mode: 0o755 })
+  writeFileSync(path.join(root, list), 'first action.yml\0second action.yml\0')
+  const result = spawnSync('bash', ['-e', '-c', workflowStep(step).run], {
+    cwd: root,
+    env: {
+      PATH: root + path.delimiter + process.env.PATH,
+      RUNNER_TEMP: root,
+      WORKFLOW_TOOLS: repoRoot,
+      GH_TOKEN: 'fixture',
+      GITHUB_REPOSITORY: 'SocketDev/workflows',
+    },
+  })
+  expect(result.status).toBeGreaterThan(0)
+  const seen = readFileSync(path.join(root, 'seen'), 'utf8').split('\n')
+  if (step === 'Check workflow policy and action references') {
+    expect(seen).toEqual(expect.arrayContaining([
+      '--profile=default', '--online=strict', '--online-token-env=GH_TOKEN',
+      '--no-ignores', '--config-file', path.join(root, 'jactionlint.yaml'),
+    ]))
+  }
+  expect(seen).toContain('first action.yml')
+  expect(seen).not.toContain('second action.yml')
+})
+
+test.each([
+  ['ordinary.yml', false],
+  ['reviewed.yml', false],
+  ['', true],
+])('scans both zizmor groups with %j as the failing file', async (failed, passes) => {
+  const { root } = await temporaryRepo()
+  mkdirSync(path.join(root, 'scripts'))
+  writeFileSync(
+    path.join(root, 'scripts/reviewed-triggers.py'),
+    'import sys\nfrom pathlib import Path\nPath(sys.argv[1]).with_suffix(".reviewed").write_bytes(b"reviewed.yml\\0")\n',
+  )
+  writeFileSync(path.join(root, 'audit-files'), 'ordinary.yml\0')
+  writeFileSync(path.join(root, 'zizmor'), `#!/bin/sh
+for arg do file=$arg; done
+echo "$file" >> "$RUNNER_TEMP/seen"
+[ "$file" != "$FAILED_FILE" ]
+`, { mode: 0o755 })
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Audit workflow security').run], {
+    cwd: root,
+    env: {
+      PATH: root + path.delimiter + process.env.PATH,
+      RUNNER_TEMP: root,
+      WORKFLOW_TOOLS: root,
+      FAILED_FILE: failed,
+      GH_TOKEN: 'fixture',
+    },
+  })
+  expect(result.status === 0, result.stderr.toString()).toBe(passes)
+  expect(readFileSync(path.join(root, 'seen'), 'utf8')).toBe('ordinary.yml\nreviewed.yml\n')
+})
+
+test('checks only links used by workflow scanners', async () => {
+  const { root } = await temporaryRepo()
+  const repo = path.join(root, 'repo')
+  mkdirSync(path.join(repo, 'actions'), { recursive: true })
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  writeFileSync(path.join(repo, 'manifest.yml'), 'name: example')
+  writeFileSync(path.join(root, 'outside'), 'external fixture')
+  symlinkSync('../manifest.yml', path.join(repo, 'actions/action.yml'))
+  symlinkSync('../outside', path.join(repo, 'unrelated'))
+  execFileSync('git', ['add', '.'], { cwd: repo })
+  writeFileSync(path.join(root, 'lint-files'), 'actions/action.yml\0')
+  function check() {
+    return spawnSync(
+      'bash',
+      ['-e', '-c', workflowStep('Check workflow input paths').run],
+      { cwd: repo, env: { ...process.env, RUNNER_TEMP: root } },
+    )
+  }
+  expect(check().status).toBe(0)
+  writeFileSync(path.join(root, 'lint-files'), 'missing/action.yml\0')
+  expect(check().stderr.toString()).toContain('Expected a tracked workflow input')
+  writeFileSync(path.join(root, 'lint-files'), 'actions/action.yml\0')
+  symlinkSync('../outside', path.join(repo, 'zizmor.yml'))
+  expect(check().status).toBe(0)
+  symlinkSync('../../outside', path.join(repo, 'actions/other.yml'))
+  writeFileSync(path.join(root, 'lint-files'), 'actions/other.yml\0')
+  const external = check()
+  expect(external.status).toBeGreaterThan(0)
+  expect(external.stderr.toString()).toContain('Expected a tracked')
+})
+
+test('reads the Node archive and checksum from the trusted checkout', async () => {
+  const { root } = await temporaryRepo()
+  mkdirSync(path.join(root, '.config'))
+  const pin = path.join(root, '.config/runtimes.json')
+  const output = path.join(root, 'env')
+  const run = () =>
+    spawnSync(
+      '/bin/bash',
+      ['-e', '-c', workflowStep('Read the pinned Node.js release').run],
+      {
+        cwd: root,
+        env: { GITHUB_ENV: output, PATH: process.env.PATH },
+      },
+    )
+  const archive = 'node-v26.1.2-linux-x64.tar.xz'
+  const hash = 'b'.repeat(64)
+  const setPin = (version: string, sha256: string) =>
+    writeFileSync(pin, JSON.stringify({ node: { version, 'linux-x64': { sha256 } } }))
+  setPin('26.1.2', 'bad')
+  expect(run().status).not.toBe(0)
+  setPin('26.1.2\nUNEXPECTED=value', hash)
+  expect(run().status).not.toBe(0)
+  setPin('26.1.2', hash)
+  expect(run().status).toBe(0)
+  expect(readFileSync(output, 'utf8')).toBe(
+    `NODE_ARCHIVE=${archive}\nNODE_SHA256=${hash}\n`,
+  )
+})
+
+test('the final gate checks the original outcome of every deferred scan', () => {
+  const gate = workflowStep('Require successful scans')
+  const checks = [
+    'Check workflow syntax', 'Check workflow policy and action references',
+    'Audit workflow security', 'Scan Claude configuration', 'Scan tracked skills',
+  ].map(name => {
+    const step = workflowStep(name)
+    expect(step['continue-on-error']).toBe(true)
+    expect(step.id).toBeTruthy()
+    return `steps.${step.id}.outcome == 'failure'`
+  })
+  expect(gate.if).toBe('${{ ' + checks.join(' || ') + ' }}')
+  expect(gate['continue-on-error']).toBeFalsy()
+  expect(spawnSync('bash', ['-c', gate.run]).status).toBe(1)
+})
+
+test.each([
+  ['SocketDev/workflows', 1, false],
+  ['SocketDev/consumer', 1, true],
+  ['SocketDev/consumer', 2, false],
+  ['SocketDev/consumer', 3, false],
+] as const)('policy in %s handles scanner status %i', async (repo, status, pass) => {
+  const { root } = await temporaryRepo()
+  writeFileSync(path.join(root, 'jactionlint'), `#!/bin/sh\nexit ${status}\n`, { mode: 0o755 })
+  writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
+  const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
+    cwd: root,
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: repo },
+  })
+  expect(result.status === 0).toBe(pass)
+  if (pass) expect(result.stdout.toString()).toContain('::warning::')
+})
+
+test('a deadline on the whole online lint batch fails the scan', async () => {
+  const { root } = await temporaryRepo()
+  writeFileSync(path.join(root, 'timeout'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit 124\n', { mode: 0o755 })
+  writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
+  const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
+    cwd: root,
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer' },
+    encoding: 'utf8',
+  })
+  expect(result.status).toBe(124)
+  expect(result.stdout.split('\n').slice(0, 3)).toEqual(['--kill-after=5s', '2m', 'xargs'])
+})
