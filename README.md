@@ -33,8 +33,8 @@ request fails. Pin images by digest to skip these registry requests.
 
 Keep zizmor for checks such as negated bot identity tests that jactionlint misses.
 jactionlint ignores consumer lint settings and inline exceptions.
-The shared audit ignores consumer zizmor settings. Two reviewed workflows
-can use comment and completion triggers. The exception covers only
+The shared audit ignores consumer zizmor settings. Reviewed workflows can use
+comment and completion triggers. The exception covers only
 `dangerous-triggers` and expires if the repo, path or contents change.
 Propose any exceptions here for review by the workflow owners.
 
