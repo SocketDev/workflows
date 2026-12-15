@@ -65,7 +65,7 @@ Path("skill").mkdir()
 Path("skill/SKILL.md").write_text("example")
 commit("first")
 issue = dict(category="rule", severity="high", finding="example", match_fingerprint=None, occurrences=[])
-coverage = dict(execution_successful=True, status="complete", limitations=[])
+coverage = dict(execution_successful=True, is_complete=True, status="complete", limitations=[])
 report = dict(execution_successful=True, analysis_completeness=coverage, issues=[issue])
 def pin():
     return policy["skill_report"]("skill/SKILL.md", report)
