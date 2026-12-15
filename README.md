@@ -6,6 +6,13 @@ tools pinned in this repository. A finding does not skip later scanners.
 SkillSpector loads once and checks every skill. The job fails at the end if
 any required scan failed.
 
+A repo can track old agent and skill alerts in `scripts/baselines/`.
+The file name is the SHA-256 of the repo name, including its owner.
+Each entry binds the report to one agent file or a full Git skill tree.
+The audit still scans each input and prints counts. A changed input with
+alerts, a new finding, or a scan error blocks the PR. Review any change
+to these hashes here. A PR in the scanned repo cannot set its own baseline.
+
 Each checkout fetches one pinned commit. The audit first reads tracked paths.
 Claude-only scans check out their config files. Workflow and skill scans keep
 the full project tree, as do scans that need linked Claude files. Consumer

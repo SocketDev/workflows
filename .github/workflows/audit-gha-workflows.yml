@@ -295,7 +295,8 @@ jobs:
           security-tools/node_modules/.bin/agentshield scan --path "$config" --format json >"$report" 2>/dev/null || status=$?
           jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
               | select(all(.[]; type == "number"))' "$report" 2>/dev/null
-          exit "$status"
+          if [[ "$status" != 2 ]]; then exit "$status"; fi
+          python3.12 -I scripts/audit-baseline.py "$config" "$report" "$status"
       - name: Install SkillSpector
         if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}

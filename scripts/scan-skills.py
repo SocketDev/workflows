@@ -1,6 +1,9 @@
 """Run the pinned SkillSpector CLI once per skill in the same interpreter."""
 
+import json
 import os
+import runpy
+import tempfile
 import sys
 from importlib.metadata import distribution
 from pathlib import Path
@@ -23,6 +26,8 @@ def scan_skills(manifests):
         group="console_scripts"
     )
     scan = commands["skillspector"].load()
+    policy = runpy.run_path(str(Path(__file__).with_name("audit-baseline.py")))
+    known = policy["baseline"]().get("skillspector")
     failure = None
     for name in manifests.read_bytes().split(b"\0"):
         if not name:
@@ -38,11 +43,27 @@ def scan_skills(manifests):
             "skillspector", "scan", directory, "--no-llm",
             "--fail-on-findings", "--fail-on-incomplete",
         ]
-        # Console entry points may return a status or raise SystemExit.
-        try:
-            status = scan()
-        except SystemExit as exit_status:
-            status = exit_status.code
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "report.json"
+            if known:
+                sys.argv.extend(["--format", "json", "--output", str(output)])
+            # Console entry points may return a status or raise SystemExit.
+            try:
+                status = scan()
+            except SystemExit as exit_status:
+                status = exit_status.code
+            if known and status in (0, 1):
+                if not output.is_file():
+                    failure = failure or 1
+                    continue
+                report = json.loads(output.read_bytes())
+                key = policy["skill_report"](manifest, report)
+                if status == 1 and key in known:
+                    print(f"Existing findings for {manifest!r}: {len(report['issues'])}, "
+                          f"coverage: {report['analysis_completeness']['status']}")
+                    continue
+                if status:
+                    print(f"Review new or changed findings for {manifest!r}", file=sys.stderr)
         if status and not failure:
             failure = status
     if failure:
