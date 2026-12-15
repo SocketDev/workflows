@@ -1,14 +1,76 @@
-"""Run the pinned SkillSpector CLI once per skill in the same interpreter."""
+"""Run the pinned SkillSpector CLI once per tracked skill."""
 
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from importlib.metadata import distribution
 from pathlib import Path
+
+
+def balanced_shards(names):
+    directories = {name: Path(os.fsdecode(name)).parent for name in names}
+    sizes = dict.fromkeys(directories.values(), 0)
+    roots = sorted(map(str, sizes))
+    # Use tracked file sizes to start large skills early on both workers.
+    tree = subprocess.check_output([
+        "git", "--literal-pathspecs", "ls-tree", "-rlz", "HEAD", "--",
+        *([] if "." in roots else roots),
+    ])
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        metadata, name = entry.split(b"\t", 1)
+        mode, kind, _, size = metadata.split()
+        if kind != b"blob" or mode == b"120000":
+            continue
+        for directory in Path(os.fsdecode(name)).parents:
+            if directory in sizes:
+                sizes[directory] += int(size)
+
+    shards = [[], []]
+    weights = [0, 0]
+    for name in sorted(names, key=lambda name: sizes[directories[name]], reverse=True):
+        index = min(range(2), key=lambda index: (weights[index], len(shards[index])))
+        shards[index].append(name)
+        weights[index] += sizes[directories[name]]
+    return shards
+
+
+def scan_shard(command, inputs, output):
+    with output.open("wb") as log:
+        return subprocess.run([*command, str(inputs)], stdout=log).returncode
+
+
+def scan_parallel(manifests, command):
+    names = [name for name in manifests.read_bytes().split(b"\0") if name]
+    if len(names) < 2:
+        scan_skills(manifests)
+        return
+
+    with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=2) as pool:
+        pending = {}
+        for index, shard in enumerate(balanced_shards(names)):
+            inputs = Path(temp) / f"inputs-{index}"
+            output = Path(temp) / f"output-{index}"
+            inputs.write_bytes(b"\0".join(shard) + b"\0")
+            # Replay each completed worker's report as a block. Progress stays live on stderr.
+            pending[pool.submit(scan_shard, command, inputs, output)] = output
+        failure = 0
+        for future in as_completed(pending):
+            code = future.result()
+            with pending[future].open("rb") as report:
+                shutil.copyfileobj(report, sys.stdout.buffer)
+                sys.stdout.flush()
+            if code:
+                failure = failure or (code if code > 0 else 128 - code)
+        if failure:
+            raise SystemExit(failure)
 
 
 def local_query(packages, ecosystem, **options):
@@ -78,4 +140,8 @@ def scan_skills(manifests):
 
 
 if __name__ == "__main__":
-    scan_skills(Path(sys.argv[1]))
+    manifests = Path(sys.argv[1])
+    if sys.argv[2:] == ["--parallel"]:
+        scan_parallel(manifests, [sys.executable, "-I", "-B", str(Path(__file__).resolve())])
+    else:
+        scan_skills(manifests)

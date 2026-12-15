@@ -263,6 +263,7 @@ test('scans the consumer commit with the pinned workflow tools', async () => {
     '-B',
     path.join(tools, 'scripts/scan-skills.py'),
     path.join(env.RUNNER_TEMP, 'skill-files'),
+    '--parallel',
   ])
   expect(readFileSync(path.join(env.RUNNER_TEMP, 'skill-files'), 'utf8')).toBe(
     'skills/sample skill/SKILL.md\0',
