@@ -21,7 +21,7 @@ jobs:
     env:
       GIT_CONFIG_NOSYSTEM: '1'
       GIT_CONFIG_GLOBAL: /dev/null
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -321,9 +321,14 @@ jobs:
           LANGSMITH_TRACING: 'false'
         run: |
           # One process scans every skill. It can skip writing bytecode to disk.
-          "$RUNNER_TEMP/security-tools/bin/python" -I -B \
+          status=0
+          timeout --kill-after=5s 15m "$RUNNER_TEMP/security-tools/bin/python" -I -B \
             "$WORKFLOW_TOOLS/scripts/scan-skills.py" \
-            "$RUNNER_TEMP/skill-files" </dev/null
+            "$RUNNER_TEMP/skill-files" </dev/null || status=$?
+          if [[ "$status" == 124 ]]; then
+            echo '::error::SkillSpector exceeded the 15-minute scan limit.'
+          fi
+          exit "$status"
       # Delay the failure so a finding in one scanner cannot skip the others.
       - name: Require successful scans
         if: >-

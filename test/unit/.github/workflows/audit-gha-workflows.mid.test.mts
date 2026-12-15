@@ -235,3 +235,16 @@ test('a deadline on the whole online lint batch fails the scan', async () => {
   expect(result.status).toBe(124)
   expect(result.stdout.split('\n').slice(0, 3)).toEqual(['--kill-after=5s', '2m', 'xargs'])
 })
+
+test('the skills deadline reports a failure', async () => {
+  const { root } = await temporaryRepo()
+  writeFileSync(path.join(root, 'timeout'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit 124\n', { mode: 0o755 })
+  const result = spawnSync('bash', ['-e', '-c', workflowStep('Scan tracked skills').run], {
+    cwd: root,
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, WORKFLOW_TOOLS: root },
+    encoding: 'utf8',
+  })
+  expect(result.status).toBe(124)
+  expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
+  expect(result.stdout).toContain('::error::SkillSpector exceeded the 15-minute scan limit.')
+})
