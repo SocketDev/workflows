@@ -46,20 +46,75 @@ export function hookPaths(settings: string, content: string) {
   return paths
 }
 
-export async function projectHook(root: string, destination: string, name: string) {
-  if (path.isAbsolute(name) || name.split(path.sep).includes('..')) {
-    throw new Error('Hook must stay inside the checkout')
-  }
+function readTrackedFile(root: string, name: string, kind: string) {
   // Read the event tree directly, including blobs absent from a sparse checkout.
   const options = { cwd: root, stdio: 'pipe' as const }
   const entry = execFileSync('git', [
     '--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', name,
   ], options).toString()
   const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)
-  if (!blob) throw new Error('Expected a tracked regular hook script: ' + name)
+  if (!blob) throw new Error('Expected a tracked regular ' + kind + ': ' + name)
+  return execFileSync('git', ['cat-file', 'blob', blob[1]], options)
+}
+
+export async function projectHook(root: string, destination: string, name: string) {
+  if (path.isAbsolute(name) || name.split(path.sep).includes('..')) {
+    throw new Error('Hook must stay inside the checkout')
+  }
+  const content = readTrackedFile(root, name, 'hook script')
   const target = path.join(destination, name)
   await fs.mkdir(path.dirname(target), { recursive: true })
-  await fs.writeFile(target, execFileSync('git', ['cat-file', 'blob', blob[1]], options))
+  await fs.writeFile(target, content)
+}
+
+function expandAgentRules(name: string, text: string, readRules: () => string) {
+  if (!/^(?:\.claude\/)?CLAUDE(?:\.local)?\.md$/.test(name)) {
+    return text
+  }
+  const relativePath = name.startsWith('.claude/')
+    ? String.raw`\.\./AGENTS\.md`
+    : String.raw`(?:\./)?AGENTS\.md`
+  const reference = String.raw`(?<![\w@./\\-])@${relativePath}(?![\w/\\-]|\.[\w.])`
+  const codeSpan = String.raw`(?<![\\\x60])(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\1(?!\x60)`
+  const inlineComment = String.raw`<!--[\s\S]*?(?:-->|$)`
+  const token = new RegExp(String.raw`${codeSpan}|${inlineComment}|(${reference})`, 'g')
+  let fence: string | undefined
+  let comment = false
+  let prose = ''
+  const output: string[] = []
+  function flushProse() {
+    output.push(prose.replace(token, (match, _ticks, imported) =>
+      imported ? readRules().replace(/\r?\n$/, '') : match,
+    ))
+    prose = ''
+  }
+  for (const rawLine of text.split(/(?<=\n)/)) {
+    const line = rawLine.replace(/\r?\n$/, '')
+    if (comment || (!fence && /^ {0,3}<!--/.test(line))) {
+      flushProse()
+      comment = !line.includes('-->')
+      output.push(rawLine)
+      continue
+    }
+    const marker = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = undefined
+      }
+      output.push(rawLine)
+    } else if (marker && (!marker[1].startsWith('\x60') || !marker[2].includes('\x60'))) {
+      flushProse()
+      fence = marker[1]
+      output.push(rawLine)
+    } else if (/^\s*$/.test(line)) {
+      flushProse()
+      output.push(rawLine)
+    } else {
+      prose += rawLine
+    }
+  }
+  flushProse()
+  return output.join('')
 }
 
 export async function projectClaudeFiles(
@@ -72,6 +127,7 @@ export async function projectClaudeFiles(
   await fs.mkdir(destination)
   const names = (await fs.readFile(files, 'utf8')).split('\0').filter(Boolean)
   const hooks = new Set<string>()
+  let agentRules: string | undefined
   for (const name of names) {
     // The input list comes from git ls-files. A tracked entry may be a link.
     const entry = path.join(root, name)
@@ -99,7 +155,9 @@ export async function projectClaudeFiles(
       // AgentShield understands $CLAUDE_PROJECT_DIR but not its shell fallback.
       const projected = hookConfig
         ? text.replaceAll('${CLAUDE_PROJECT_DIR:-.}/', '$CLAUDE_PROJECT_DIR/')
-        : text
+        : expandAgentRules(name, text, () =>
+            agentRules ??= readTrackedFile(root, 'AGENTS.md', 'Claude import').toString('utf8'),
+          )
       await fs.writeFile(target, normalizeFixtureBearers(projected))
       if (hookConfig) {
         for (const hook of hookPaths(name, projected)) {
@@ -109,6 +167,14 @@ export async function projectClaudeFiles(
     } else {
       await fs.copyFile(original, target)
     }
+  }
+  if (agentRules !== undefined) {
+    const importsDestination = destination + '-imports'
+    await fs.mkdir(importsDestination)
+    await fs.writeFile(
+      path.join(importsDestination, 'AGENTS.md'),
+      normalizeFixtureBearers(agentRules),
+    )
   }
   for (const hook of hooks) {
     await projectHook(root, destination, hook)

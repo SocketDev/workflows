@@ -291,12 +291,22 @@ jobs:
           # The pinned CLI may exit before a large pipe finishes flushing.
           report=$(mktemp)
           trap 'unlink "$report"' EXIT
-          status=0
-          security-tools/node_modules/.bin/agentshield scan --path "$config" --format json >"$report" 2>/dev/null || status=$?
-          jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
-              | select(all(.[]; type == "number"))' "$report" 2>/dev/null
-          if [[ "$status" != 2 ]]; then exit "$status"; fi
-          python3.12 -I scripts/audit-baseline.py "$config" "$report" "$status"
+          scan() {
+            local status=0
+            security-tools/node_modules/.bin/agentshield scan --path "$1" --format json >"$report" 2>/dev/null || status=$?
+            jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
+                | select(all(.[]; type == "number"))' "$report" 2>/dev/null || return $?
+            if [[ "$status" != 2 ]]; then return "$status"; fi
+            python3.12 -I scripts/audit-baseline.py "$1" "$report" "$status"
+          }
+          outcome=0
+          scan "$config" || outcome=$?
+          # Keep guide baselines separate from findings in the imported rules.
+          if [[ -d "${config}-imports" ]]; then
+            echo 'Scanning imported AGENTS.md'
+            scan "${config}-imports" || outcome=$?
+          fi
+          exit "$outcome"
       - name: Install SkillSpector
         if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
