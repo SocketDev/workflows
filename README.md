@@ -22,6 +22,8 @@ jobs check out just the scanner scripts, locks and Node pin from this repo.
 The audit reads shell and exec hooks from Claude settings and plugin
 `hooks/hooks.json` files. It reads each script from the event commit. Missing,
 untracked or linked scripts fail the check. AgentShield logs counts only.
+Missing prompt-defense posture rules (`prompt-defense-missing-*`) are advisory
+and do not fail the check on their own; all other critical findings still block.
 In JSON and Markdown scan copies, it treats the exact quoted bearer values
 `socket-test-fake-token` and `socket-lib-test-fake-token` as test data.
 

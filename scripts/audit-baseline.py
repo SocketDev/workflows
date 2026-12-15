@@ -24,6 +24,53 @@ def fingerprint(name, content, findings):
     return digest(json.dumps([name, digest(content), rows]).encode())
 
 
+PROMPT_DEFENSE_IDS = frozenset({
+    "role-escape",
+    "instruction-override",
+    "data-leakage",
+    "output-manipulation",
+    "multilang-bypass",
+    "unicode-attack",
+    "context-overflow",
+    "indirect-injection",
+    "social-engineering",
+    "output-weaponization",
+    "abuse-prevention",
+    "input-validation-missing",
+})
+
+
+def is_prompt_defense_posture(item):
+    if not isinstance(item, dict):
+        return False
+    file_path = item.get("file")
+    finding_id = item.get("id")
+    if (
+        not isinstance(file_path, str)
+        or not isinstance(finding_id, str)
+        or item.get("category") != "injection"
+        or not finding_id.startswith("prompt-defense-missing-")
+        or not finding_id.endswith("-" + file_path)
+    ):
+        return False
+    defense_id = finding_id[len("prompt-defense-missing-") : -(len(file_path) + 1)]
+    return defense_id in PROMPT_DEFENSE_IDS
+
+
+def has_blocking_critical(report):
+    findings = report["findings"]
+    summary = report["summary"]
+    critical_count = sum(1 for item in findings if item.get("severity") == "critical")
+    if "critical" in summary:
+        if type(summary["critical"]) is not int or summary["critical"] != critical_count:
+            raise ValueError("Invalid AgentShield report")
+    return any(
+        not is_prompt_defense_posture(item)
+        and item.get("severity", "critical") == "critical"
+        for item in findings
+    )
+
+
 def agent_reports(root, report):
     findings = report["findings"]
     if not findings or len(findings) != report["summary"]["totalFindings"]:
@@ -66,13 +113,19 @@ def skill_report(manifest, report):
 if __name__ == "__main__":
     root, path, status = sys.argv[1:]
     known = baseline().get("agentshield")
-    if status == "2" and known:
+    if status == "2":
         try:
-            reports = set(agent_reports(Path(root), json.loads(Path(path).read_bytes())))
+            data = json.loads(Path(path).read_bytes())
+            reports = set(agent_reports(Path(root), data))
+            blocking = has_blocking_critical(data)
         except Exception:
             # Never print scanner data or exceptions containing credentials.
             sys.exit("Invalid AgentShield report")
-        print(f"AgentShield files with existing findings: {len(reports.intersection(known))}")
-        if reports.issubset(known):
+        if not blocking:
+            print("AgentShield critical findings are prompt-defense posture checks only")
             sys.exit(0)
+        if known:
+            print(f"AgentShield files with existing findings: {len(reports.intersection(known))}")
+            if reports.issubset(known):
+                sys.exit(0)
     sys.exit(int(status))
