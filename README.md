@@ -137,6 +137,7 @@ checks both hashes before it uploads the archive to GitHub Container Registry (G
 Pick one command. CI skips this step.
 
 - Checkout — `node scripts/init-upstream.mts actions-checkout`
+- App tokens — `node scripts/init-upstream.mts actions-create-github-app-token`
 - Node setup — `node scripts/init-upstream.mts actions-setup-node`
 - Cache — `node scripts/init-upstream.mts actions-cache`
 
