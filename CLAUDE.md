@@ -1,8 +1,7 @@
 # Socket workflows
 
-This repo holds shared GitHub Actions workflows in `.github/workflows/`.
-Scripts live in `scripts/`. See [README.md](README.md) for scanner pins,
-cache checks, and local tests.
+Edit [workflows](.github/workflows/) and [scripts](scripts/) here.
+See the [audit guide](README.md) for scanner rules and setup.
 
 ## Scope
 
@@ -45,14 +44,14 @@ comments.
 - For cross-platform jobs, test Windows and POSIX shells, paths, environment
   variables, and file operations. Preserve compatibility unless asked to break it.
 
-## Tests and troubleshooting
+## Test a change
 
-- Run `npm test` and check YAML with `yamllint .github/workflows/` when available.
-  Use `act` for local workflow tests where supported.
-- Test changes on a branch before merging. Check security scans, run time,
-  and failure messages. Roll changes out in small steps.
-- Trace failures to the first failed step. Check token permissions, cache
-  keys, and runner differences. Clear stale caches only when needed.
+1. Follow [Run tests](README.md#run-tests). Check YAML with
+   `yamllint .github/workflows/` if available. Use `act` where supported.
+2. Push to a branch. Check the scan results, run time, and error messages
+   before merging. Roll out changes in small steps.
+3. If a job fails, start with the first failed step. Check token access,
+   cache keys, and runner differences. Clear a cache only if it is stale.
 
 ## Commits and releases
 
