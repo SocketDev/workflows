@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -132,4 +132,29 @@ def main():
         '--fail-on-incomplete',
       ]),
   )
+})
+
+test('two workers cover every skill and propagate a failed shard', async () => {
+  const { root } = await temporaryRepo()
+  const sizes = [['small', 1], ['large', 1000], ['other large', 900]] as const
+  for (const [name, size] of sizes) {
+    await fs.mkdir(path.join(root, name))
+    await fs.writeFile(path.join(root, name, 'SKILL.md'), 'x'.repeat(size))
+  }
+  const manifests = path.join(root, 'skill-files')
+  await fs.writeFile(manifests, sizes.map(([name]) => name + '/SKILL.md\0').join(''))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root })
+  git('init', '-q')
+  git('add', '.')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture')
+  const fixture = path.join(import.meta.dirname, 'skillspector/parallel_fixture.py')
+  const script = path.join(repoRoot, 'scripts/scan-skills.py')
+  const result = spawnSync('python3.12', ['-I', '-S', fixture, script, manifests], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 10_000,
+  })
+  expect(result.status, result.stderr).toBe(3)
+  const shards = result.stdout.trim().split('\n').sort().map(line => JSON.parse(line))
+  expect(shards).toEqual([['large/SKILL.md'], ['other large/SKILL.md', 'small/SKILL.md']])
 })
