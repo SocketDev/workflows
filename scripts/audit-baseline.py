@@ -38,10 +38,17 @@ def agent_reports(root, report):
         yield fingerprint(name, path.read_bytes(), items)
 
 
-def skill_report(manifest, report):
+def validate_skill(report):
     coverage = report["analysis_completeness"]
     if report["execution_successful"] is not True or coverage["execution_successful"] is not True:
         raise ValueError("Skill scan failed")
+    if not isinstance(report["issues"], list) or type(coverage["is_complete"]) is not bool:
+        raise ValueError("Invalid skill report")
+    return coverage
+
+
+def skill_report(manifest, report):
+    coverage = validate_skill(report)
     tree = subprocess.check_output([
         "git", "--literal-pathspecs", "ls-tree", "-rz", "HEAD", "--",
         str(Path(manifest).parent),

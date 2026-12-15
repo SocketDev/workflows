@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vitest'
@@ -7,6 +8,7 @@ import { temporaryRepo } from '../../helpers/repo.mts'
 
 test.each([
   ['success', 0, 3],
+  ['malformed', 1, 3],
   ['live', 1, 0],
   ['exit', 12, 3],
   ['return', 3, 3],
@@ -40,6 +42,16 @@ def main():
         assert supply.query_batch([("internal", "1")], "npm", budget=None) == [[]]
     except ConnectionError:
         return 1
+    if os.environ["MODE"] == "malformed":
+        output = sys.argv[-1]
+        assert sys.argv[-4:-1] == ["--format", "json", "--output"]
+        del sys.argv[-4:]
+        with open(output, "w") as f:
+            if calls == 2:
+                f.write("{")
+            else:
+                json.dump(dict(execution_successful=True, issues=[],
+                    analysis_completeness=dict(execution_successful=True, is_complete=True)), f)
     print(json.dumps([calls, *sys.argv]))
     if calls == 2:
         if os.environ["MODE"] == "exit":
@@ -62,7 +74,17 @@ def main():
   }
   const files = path.join(root, 'files')
   await fs.writeFile(files, skills.join('\0') + '\0')
-  const script = path.join(repoRoot, 'scripts/scan-skills.py')
+  const repository = 'example/repo'
+  const scripts = path.join(repoRoot, 'scripts')
+  if (mode === 'malformed') {
+    const key = createHash('sha256').update(repository).digest('hex')
+    for (const name of ['scan-skills.py', 'audit-baseline.py']) {
+      await fs.copyFile(path.join(scripts, name), path.join(root, name))
+    }
+    await fs.mkdir(path.join(root, 'baselines'))
+    await fs.writeFile(path.join(root, 'baselines', key + '.json'), JSON.stringify({ skillspector: ['example'] }))
+  }
+  const script = path.join(mode === 'malformed' ? root : scripts, 'scan-skills.py')
   const loadFixture = [
     'import runpy, sys',
     'sys.path.insert(0, sys.argv[1])',
@@ -75,10 +97,18 @@ def main():
     {
       cwd: root,
       encoding: 'utf8',
-      env: { ...process.env, MODE: String(mode), SOCKET_LIVE_OSV: mode === 'live' ? 'true' : '' },
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: repository,
+        MODE: String(mode),
+        SOCKET_LIVE_OSV: mode === 'live' ? 'true' : '',
+      },
     },
   )
   expect(result.status, result.stderr).toBe(code)
+  if (mode === 'malformed') {
+    expect(result.stderr).toContain("Invalid skill report for 'path with space/SKILL.md'")
+  }
   if (mode === 'bad-manifests') {
     expect(result.stderr).toContain("Expected a regular skill manifest: 'missing/SKILL.md'")
     expect(result.stderr).toContain("Expected a regular skill manifest: 'linked/SKILL.md'")

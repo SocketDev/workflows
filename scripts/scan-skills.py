@@ -3,8 +3,10 @@
 import json
 import os
 import runpy
-import tempfile
+import subprocess
 import sys
+import tempfile
+from contextlib import nullcontext
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -43,24 +45,28 @@ def scan_skills(manifests):
             "skillspector", "scan", directory, "--no-llm",
             "--fail-on-findings", "--fail-on-incomplete",
         ]
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "report.json"
-            if known:
+        with tempfile.TemporaryDirectory() if known else nullcontext() as temp:
+            if temp:
+                output = Path(temp) / "report.json"
                 sys.argv.extend(["--format", "json", "--output", str(output)])
             # Console entry points may return a status or raise SystemExit.
             try:
                 status = scan()
             except SystemExit as exit_status:
                 status = exit_status.code
-            if known and status in (0, 1):
-                if not output.is_file():
+            if temp and status in (0, 1):
+                try:
+                    report = json.loads(output.read_bytes())
+                    coverage = policy["validate_skill"](report)
+                    if status == 0 and (report["issues"] or not coverage["is_complete"]):
+                        raise ValueError("Inconsistent scan status")
+                    if status == 1 and policy["skill_report"](manifest, report) in known:
+                        print(f"Existing findings for {manifest!r}: {len(report['issues'])}, "
+                              f"coverage: {coverage['status']}")
+                        continue
+                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+                    print(f"Invalid skill report for {manifest!r}", file=sys.stderr)
                     failure = failure or 1
-                    continue
-                report = json.loads(output.read_bytes())
-                key = policy["skill_report"](manifest, report)
-                if status == 1 and key in known:
-                    print(f"Existing findings for {manifest!r}: {len(report['issues'])}, "
-                          f"coverage: {report['analysis_completeness']['status']}")
                     continue
                 if status:
                     print(f"Review new or changed findings for {manifest!r}", file=sys.stderr)
