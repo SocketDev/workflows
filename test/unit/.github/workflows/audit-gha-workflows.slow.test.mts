@@ -316,3 +316,28 @@ test('AgentShield reports counts without leaking evidence or masking failure', a
   expect(result.stderr).toBe('')
   expect(JSON.parse(result.stdout)).toEqual(counts)
 })
+
+test.each([0, 2])('the import scan keeps its own exit status (%s)', async importStatus => {
+  const { root } = await temporaryRepo()
+  mkdirSync(path.join(root, 'claude-config-imports'))
+  const scanner = [
+    '#!/bin/sh',
+    'case "$3" in',
+    `  *-imports) critical=${importStatus === 2 ? 1 : 0}; status=${importStatus};;`,
+    '  *) critical=1; status=2;;',
+    'esac',
+    'printf \'{"summary":{"filesScanned":1,"totalFindings":1,"critical":%s,"high":0,"medium":0,"low":0,"info":0}}\\n\' "$critical"',
+    'exit "$status"',
+  ].join('\n')
+  file(root, 'security-tools/node_modules/.bin/agentshield', scanner, 0o755)
+  file(root, 'bin/python3.12', '#!/bin/sh\ncase "$3" in *-imports) exit 2;; esac\n', 0o755)
+  const step = workflowStep('Scan Claude configuration').run
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c',
+    'config=claude-config\n' + step.slice(step.indexOf('report=$(mktemp)'))], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH },
+  })
+  expect(result.status).toBe(importStatus)
+  expect(result.stdout).toContain('Scanning imported AGENTS.md')
+})
