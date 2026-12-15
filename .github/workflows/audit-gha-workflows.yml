@@ -109,7 +109,7 @@ jobs:
           git -C "$tools" config remote.origin.url "$source"
           if [[ "$GITHUB_REPOSITORY" != 'SocketDev/workflows' ]]; then
             git -C "$tools" sparse-checkout set --no-cone \
-              '/.config/runtimes.json' '/scripts/' '/security-tools/'
+              '/.config/runtimes.json' '/approved-workflows/' '/scripts/' '/security-tools/'
           fi
           git -C "$tools" fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git -C "$tools" checkout --quiet --detach "$WORKFLOW_SHA"
@@ -201,30 +201,10 @@ jobs:
             --config-file "$RUNNER_TEMP/jactionlint.yaml" --no-ignores \
             --profile=default --online=strict --online-token-env=GH_TOKEN \
             --shellcheck= "${flags[@]}" -- < "$RUNNER_TEMP/lint-files"
-      - name: Audit workflow security
-        id: security
-        continue-on-error: true
-        if: ${{ steps.plan.outputs.zizmor }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
-          python3.12 -I "$WORKFLOW_TOOLS/scripts/reviewed-triggers.py" "$RUNNER_TEMP/audit-files"
-          status=0
-          xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
-            --gh-token "$GH_TOKEN" --no-config --no-ignores --min-severity medium -- \
-            < "$RUNNER_TEMP/audit-files" || status=$?
-          if [[ -s "$RUNNER_TEMP/audit-files.reviewed" ]]; then
-            printf 'rules:\n  dangerous-triggers:\n    disable: true\n' > "$RUNNER_TEMP/reviewed.yml"
-            xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
-              --gh-token "$GH_TOKEN" --config "$RUNNER_TEMP/reviewed.yml" --no-ignores \
-              --min-severity medium -- < "$RUNNER_TEMP/audit-files.reviewed" || status=$?
-          fi
-          exit "$status"
       # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       - name: Read the pinned Node.js release
         if: >-
-          ${{ steps.plan.outputs.agentshield ||
+          ${{ steps.plan.outputs.zizmor || steps.plan.outputs.agentshield ||
           github.repository == 'SocketDev/workflows' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         run: |
@@ -263,6 +243,26 @@ jobs:
           printf '%s  %s\n' "$NODE_SHA256" "$NODE_ARCHIVE" | sha256sum -c -
           tar -xJf "$NODE_ARCHIVE"
           echo "$RUNNER_TEMP/${NODE_ARCHIVE%.tar.xz}/bin" >> "$GITHUB_PATH"
+      - name: Audit workflow security
+        id: security
+        continue-on-error: true
+        if: ${{ steps.plan.outputs.zizmor }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
+          node "$WORKFLOW_TOOLS/scripts/reviewed-triggers.mts" "$RUNNER_TEMP/audit-files"
+          status=0
+          xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
+            --gh-token "$GH_TOKEN" --no-config --no-ignores --min-severity medium -- \
+            < "$RUNNER_TEMP/audit-files" || status=$?
+          if [[ -s "$RUNNER_TEMP/audit-files.reviewed" ]]; then
+            printf 'rules:\n  dangerous-triggers:\n    disable: true\n' > "$RUNNER_TEMP/reviewed.yml"
+            xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
+              --gh-token "$GH_TOKEN" --config "$RUNNER_TEMP/reviewed.yml" --no-ignores \
+              --min-severity medium -- < "$RUNNER_TEMP/audit-files.reviewed" || status=$?
+          fi
+          exit "$status"
       - name: Test scanner pins and maintenance scripts
         if: ${{ github.repository == 'SocketDev/workflows' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}

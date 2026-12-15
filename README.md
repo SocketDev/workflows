@@ -41,16 +41,32 @@ request fails. Pin images by digest to skip these registry requests.
 
 Keep zizmor for checks such as negated bot identity tests that jactionlint misses.
 jactionlint ignores consumer lint settings and inline exceptions.
-The shared audit ignores consumer zizmor settings. Reviewed workflows can use
-comment and completion triggers. The exception covers only
-`dangerous-triggers` and expires if the repo, path or contents change.
-Propose any exceptions here for review by the workflow owners.
+The shared audit ignores consumer zizmor settings. Workflow owners review
+exceptions to `dangerous-triggers` here. Existing exceptions match the
+repository, path and file contents. Approved copies follow the rules below.
 
 SkillSpector checks dependencies against its bundled advisory lists by default.
 These lists cover fewer advisories than live OSV. To send package names and
 versions to api.osv.dev, set the repository or organization Actions variable
 `SOCKET_LIVE_OSV` to `true`. In live mode an outage can trigger a finding or
 an incomplete scan and fail the check. Local checks do not depend on OSV.
+
+## Approved workflows
+
+### Claude on comments
+
+**Copy and go.** Install the [Claude GitHub App](https://github.com/apps/claude)
+and set the
+`ANTHROPIC_API_KEY` Actions secret in your SocketDev repo. Copy
+[claude-comment.yml](approved-workflows/claude-comment.yml) to
+`.github/workflows/claude-comment.yml`. Copy it as-is. Once it lands on your
+default branch, mention `@claude` in an issue or PR comment. Claude checks
+that you have write access before it answers.
+
+The workflow runs in your repo. The audit approves a local copy when its
+file name and contents match. Links and calls to a workflow in another repo
+need their own review. Ask for a new review if you rename or edit the copy,
+including if you change the Claude action version.
 
 ## Update a scanner
 

@@ -107,8 +107,8 @@ test.each([
   const { root } = await temporaryRepo()
   mkdirSync(path.join(root, 'scripts'))
   writeFileSync(
-    path.join(root, 'scripts/reviewed-triggers.py'),
-    'import sys\nfrom pathlib import Path\nPath(sys.argv[1]).with_suffix(".reviewed").write_bytes(b"reviewed.yml\\0")\n',
+    path.join(root, 'scripts/reviewed-triggers.mts'),
+    "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.reviewed', 'reviewed.yml\\0')",
   )
   writeFileSync(path.join(root, 'audit-files'), 'ordinary.yml\0')
   writeFileSync(path.join(root, 'zizmor'), `#!/bin/sh
