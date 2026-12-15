@@ -25,6 +25,7 @@ function file(dir: string, name: string, contents: string, mode = 0o644) {
 async function runner(
   targetFiles: Record<string, string>,
   link?: { name: string; target: string },
+  base?: 'parent' | 'later',
 ) {
   const root = realpathSync((await temporaryRepo()).root)
   const workspace = path.join(root, 'workspace')
@@ -73,6 +74,8 @@ async function runner(
     return pinned
   }
   env.GITHUB_SHA = remote('consumer', targetFiles)
+  const consumer = path.join(remotes, 'SocketDev/consumer.git')
+  const baseSha = base && git(consumer, 'rev-parse', base === 'parent' ? 'HEAD~2' : 'HEAD')
   const project = 'scripts/project-claude-files.mts'
   const installer = 'scripts/install-scanners.sh'
   const pin = 'tool==1 --hash=x # https://example.org/wheel.whl\n'
@@ -129,6 +132,9 @@ async function runner(
     const step = workflowStep(name)
     const context: Record<string, string> = {
       '${{ steps.plan.outputs.linters }}': outputs.linters,
+      '${{ steps.plan.outputs.online }}': outputs.online ?? '',
+      '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}':
+        baseSha ?? '',
       '${{ github.token }}': 'fixture',
       '${{ job.workflow_sha }}': workflowSha,
       '${{ env.WORKFLOW_TOOLS }}': env.WORKFLOW_TOOLS,
@@ -187,7 +193,7 @@ async function runner(
     }
     return args
   }
-  return { env, git, scan, workflowSha, target: path.join(workspace, 'target') }
+  return { env, git, scan, outputs, baseSha, workflowSha, target: path.join(workspace, 'target') }
 }
 
 test('scans the consumer commit with the pinned workflow tools', async () => {
@@ -268,6 +274,19 @@ test('scans the consumer commit with the pinned workflow tools', async () => {
   expect(readFileSync(path.join(env.RUNNER_TEMP, 'skill-files'), 'utf8')).toBe(
     'skills/sample skill/SKILL.md\0',
   )
+})
+
+test.each([
+  ['parent', 'true', '--online=strict'],
+  ['later', undefined, '--no-online'],
+] as const)('diffs workflow inputs against the %s commit', async (base, online, flag) => {
+  const { git, scan, outputs, baseSha, target } = await runner(
+    { '.github/workflows/build.yml': 'name: Build' }, undefined, base,
+  )
+  expect(outputs.online).toBe(online)
+  expect(git(target, 'cat-file', '-t', baseSha + '^{commit}')).toBe('commit')
+  expect(git(target, 'for-each-ref', '--format=%(refname)')).toBe('')
+  expect(scan()('jactionlint')).toContain(flag)
 })
 
 test('checks out only Claude inputs for a config-only scan', async () => {

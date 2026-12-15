@@ -14,13 +14,14 @@ test.each([
     {
       zizmor: 'true',
       linters: 'zizmor jactionlint',
+      online: 'true',
     },
   ],
   [
     'components/builder/action.yaml',
-    { zizmor: 'true', linters: 'zizmor jactionlint' },
+    { zizmor: 'true', linters: 'zizmor jactionlint', online: 'true' },
   ],
-  ['.github/workflows/actions.lock', { linters: 'jactionlint' }],
+  ['.github/workflows/actions.lock', { linters: 'jactionlint', online: 'true' }],
   ['nested/skill with spaces/SKILL.md', { skillspector: 'true', linters: '' }],
   ['CLAUDE.md', { agentshield: 'true', linters: '' }],
   ['packages/one/.claude/settings.json', { agentshield: 'true', linters: '' }],
@@ -61,6 +62,81 @@ test.each([
 })
 
 test.each([
+  ['SocketDev/consumer', 'src/app.mts', undefined],
+  ['SocketDev/consumer', '.github/workflows/build.yml', 'true'],
+  ['SocketDev/consumer', 'tools/setup/action.yaml', 'true'],
+  ['SocketDev/consumer', '.github/workflows/actions.lock', 'true'],
+  ['SocketDev/consumer', '.github/dependabot.yml', 'true'],
+  ['SocketDev/workflows', 'src/app.mts', 'true'],
+] as const)('in %s a change to %s sets online lookups to %s', async (repo, changed, online) => {
+  const { root } = await temporaryRepo()
+  const env = {
+    PATH: process.env.PATH,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.org',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_COMMITTER_EMAIL: 'fixture@example.org',
+  }
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
+  const files = [
+    '.github/workflows/build.yml', '.github/workflows/actions.lock',
+    '.github/dependabot.yml', 'tools/setup/action.yaml', 'src/app.mts',
+  ]
+  git('init', '-q')
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    writeFileSync(path.join(root, file), 'before')
+  }
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  const base = git('rev-parse', 'HEAD')
+  writeFileSync(path.join(root, changed), 'after')
+  git('commit', '-qam', 'change')
+  const output = path.join(root, 'outputs')
+  const plan = (baseSha: string) => {
+    writeFileSync(output, '')
+    execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Select scanners').run], {
+      cwd: root,
+      env: { ...env, GITHUB_OUTPUT: output, RUNNER_TEMP: root, GITHUB_REPOSITORY: repo, BASE_SHA: baseSha },
+    })
+    return readFileSync(output, 'utf8').match(/^online=(.*)$/m)?.[1]
+  }
+  expect(plan(base)).toBe(online)
+  expect(plan('')).toBe('true')
+  expect(plan('0'.repeat(40))).toBe('true')
+  expect(plan('--output=/dev/null')).toBe('true')
+})
+
+test('policy skips GitHub lookups unless the plan asks for them', async () => {
+  const { root } = await temporaryRepo()
+  const stub = '#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/seen"\n'
+  writeFileSync(path.join(root, 'jactionlint'), stub, { mode: 0o755 })
+  writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
+  const policy = (online: string) => {
+    const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
+      cwd: root,
+      env: {
+        PATH: root + path.delimiter + process.env.PATH,
+        RUNNER_TEMP: root,
+        GITHUB_REPOSITORY: 'SocketDev/consumer',
+        ONLINE: online,
+      },
+    })
+    expect(result.status).toBe(0)
+    return readFileSync(path.join(root, 'seen'), 'utf8').split('\n')
+  }
+  const offline = policy('')
+  expect(offline).toContain('--no-online')
+  expect(offline.some(arg => arg.startsWith('--online'))).toBe(false)
+  const online = policy('true')
+  expect(online).toEqual(expect.arrayContaining(['--online=strict', '--online-token-env=GH_TOKEN']))
+  expect(online).not.toContain('--no-online')
+})
+
+test.each([
   ['jactionlint', 'Check workflow syntax', 'lint-files'],
   ['jactionlint', 'Check workflow policy and action references', 'lint-files'],
   ['zizmor', 'Audit workflow security', 'audit-files'],
@@ -85,6 +161,7 @@ test.each([
       WORKFLOW_TOOLS: repoRoot,
       GH_TOKEN: 'fixture',
       GITHUB_REPOSITORY: 'SocketDev/workflows',
+      ONLINE: 'true',
     },
   })
   expect(result.status).toBeGreaterThan(0)
@@ -229,7 +306,7 @@ test('a deadline on the whole online lint batch fails the scan', async () => {
   writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
   const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
     cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer' },
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer', ONLINE: 'true' },
     encoding: 'utf8',
   })
   expect(result.status).toBe(124)
