@@ -7,6 +7,10 @@ import { repoRoot } from './paths/repo.mts'
 // Existing entries identify one repository, workflow path, and file digest.
 const reviewedFiles = new Map([
   [
+    'b144fe48ae1eab9cff40db306047fe179a4414a74507050c7495d426c50624e6',
+    '6d8c8b6fb96fa264949e435070466112cdeafd0ced4a4d6f98ab656e657d3896',
+  ],
+  [
     '6730c5a7c6ed188d2dd8f5a6847d3e48afd8567085b30460100bfc8418b1751f',
     'e3d9bae6760acf81e5ccd1d19141f977800633a46a39c3c33d035297b6439de1',
   ],
