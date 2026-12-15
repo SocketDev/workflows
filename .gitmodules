@@ -1,0 +1,35 @@
+# actions-checkout-v7.0.1
+# sha256:b59292069298c7be5ffd9c636431a229faff70ece00e0c24fd31baeb7b309fa3
+[submodule "upstream/actions-checkout"]
+	path = upstream/actions-checkout
+	url = https://github.com/actions/checkout.git
+	branch = v7.0.1
+	ref = 3d3c42e5aac5ba805825da76410c181273ba90b1
+	shallow = true
+	sparse-mode = no-cone
+	sparse-checkout = /action.yml
+	sparse-checkout = /src/
+
+# actions-setup-node-v7.2.0
+# sha256:c32737d17d12805ff388f890a43e80beceedda3108008c74e507a4998d399e42
+[submodule "upstream/actions-setup-node"]
+	path = upstream/actions-setup-node
+	url = https://github.com/actions/setup-node.git
+	branch = v7.2.0
+	ref = 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+	shallow = true
+	sparse-mode = no-cone
+	sparse-checkout = /action.yml
+	sparse-checkout = /src/
+
+# actions-cache-v6.1.0
+# sha256:a1cba4f9b8125ca18bfd117aefcd97ac16a3e57489ed1a3c26eb32f8fec2124d
+[submodule "upstream/actions-cache"]
+	path = upstream/actions-cache
+	url = https://github.com/actions/cache.git
+	branch = v6.1.0
+	ref = 55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+	shallow = true
+	sparse-mode = no-cone
+	sparse-checkout = /action.yml
+	sparse-checkout = /src/

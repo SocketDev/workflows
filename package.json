@@ -1,0 +1,14 @@
+{
+  "name": "socket-workflows",
+  "private": true,
+  "scripts": {
+    "test": "vitest run --config .config/vitest.config.mts",
+    "test:fast": "vitest run --config .config/vitest.config.mts --project fast",
+    "test:mid": "vitest run --config .config/vitest.config.mts --project mid",
+    "test:slow": "vitest run --config .config/vitest.config.mts --project slow"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}

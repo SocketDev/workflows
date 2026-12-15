@@ -1,0 +1,12 @@
+name: Cache verified downloads
+description: Restore or save scanner downloads in the consumer repository.
+inputs:
+  mode:
+    description: restore or save
+    required: true
+outputs:
+  save:
+    description: Some selected downloads still need caching.
+runs:
+  using: node24
+  main: main.cjs
