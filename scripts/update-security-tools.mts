@@ -5,7 +5,14 @@ import path from 'node:path'
 import { checkNpmLock } from './check-npm-lock.mts'
 import { npmFiles, repoPaths, repoRoot } from './paths/repo.mts'
 
-const releaseAgeMs = 7 * 24 * 60 * 60 * 1000
+export const releaseAgeMs = 7 * 24 * 60 * 60 * 1000
+
+export const pythonWheelPlatforms = [
+  ...Array.from({ length: 32 }, (_, index) => `manylinux_2_${36 - index}_x86_64`),
+  'manylinux2014_x86_64',
+  'manylinux2010_x86_64',
+  'manylinux1_x86_64',
+]
 
 function run(cmd: string, args: string[], cwd: string) {
   execFileSync(cmd, args, { cwd, stdio: 'inherit' })
@@ -70,12 +77,6 @@ async function lockPython(
     ],
     cwd,
   )
-  const platforms = []
-  for (let minor = 36; minor >= 5; minor -= 1) {
-    platforms.push('--platform', `manylinux_2_${minor}_x86_64`)
-  }
-  for (const year of [2014, 2010, 1])
-    platforms.push('--platform', `manylinux${year}_x86_64`)
   const options = [
     '--quiet',
     '--no-deps',
@@ -91,7 +92,7 @@ async function lockPython(
     'abi3',
     '--abi',
     'none',
-    ...platforms,
+    ...pythonWheelPlatforms.flatMap(platform => ['--platform', platform]),
     '-r',
     resolved,
   ]

@@ -1,0 +1,187 @@
+name: Weekly scanner updates
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+concurrency:
+  group: weekly-scanner-updates
+  cancel-in-progress: false
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  update:
+    if: github.repository == 'SocketDev/workflows' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the event commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --no-tags --no-recurse-submodules --depth=1 origin "$GITHUB_SHA"
+          git -c submodule.recurse=false checkout --quiet --detach "$GITHUB_SHA"
+      - name: Install verified Python
+        run: bash scripts/install-python.sh
+      - name: Install verified Node.js
+        run: |
+          version=$(jq -er '.node.version' .config/runtimes.json)
+          digest=$(jq -er '.node["linux-x64"].sha256' .config/runtimes.json)
+          [[ "$version" =~ ^26\.[0-9]+\.[0-9]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          archive="node-v$version-linux-x64.tar.xz"
+          curl -fsSL --retry 3 "https://nodejs.org/dist/v$version/$archive" -o "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/${archive%.tar.xz}/bin" >> "$GITHUB_PATH"
+      - name: Check scanner pins and advisory status
+        run: |
+          set -o pipefail
+          node scripts/plan-security-tool-updates.mts "$RUNNER_TEMP/scanner-plan" |
+            tee "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/scanner-summary"
+      - name: Verify scanner updates
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ -s "$RUNNER_TEMP/scanner-plan" ]] || exit 0
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=master" \
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name and (.head.ref | startswith("bot/scanner-updates/"))) | .html_url')
+          if [[ -n "$existing" ]]; then
+            echo "A scanner update PR is already open." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mapfile -t scanners < "$RUNNER_TEMP/scanner-plan"
+          node scripts/update-security-tools.mts "${scanners[@]}"
+          linters=()
+          for tool in jactionlint zizmor; do
+            if ! git diff --quiet -- "security-tools/$tool.txt"; then
+              linters+=("$tool")
+            fi
+          done
+          if (( ${#linters[@]} )); then
+            bash scripts/install-scanners.sh "${linters[@]}"
+            for tool in "${linters[@]}"; do
+              test -x "$RUNNER_TEMP/linters/bin/$tool"
+            done
+          fi
+          if ! git diff --quiet -- security-tools/package-lock.json; then
+            npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+            test -x security-tools/node_modules/.bin/agentshield
+          fi
+          if ! git diff --quiet -- security-tools/skillspector.txt; then
+            bash scripts/skillspector/package.sh
+            test -x "$RUNNER_TEMP/security-tools/bin/skillspector"
+            lock_hash=$(sha256sum security-tools/skillspector.txt | cut -d ' ' -f 1)
+            archive_hash=$(sha256sum "$RUNNER_TEMP/skillspector.tar.zst" | cut -d ' ' -f 1)
+            manifest=security-tools/skillspector-archive.json
+            jq --arg lock "$lock_hash" --arg archive "$archive_hash" \
+              '.lockSha256 = $lock | .archiveSha256 = $archive' "$manifest" > "$RUNNER_TEMP/manifest.json"
+            mv "$RUNNER_TEMP/manifest.json" "$manifest"
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - name: Mint enterprise PR bot token
+        id: bot
+        if: steps.verify.outputs.ready == 'true'
+        env:
+          APP_CLIENT_ID: ${{ secrets.SOCKET_PR_CLIENT_ID || vars.SOCKET_PR_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.SOCKET_PR_APP_PRIVATE_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { sign } from 'node:crypto'
+          import { appendFileSync } from 'node:fs'
+
+          const {
+            APP_CLIENT_ID: clientId, APP_PRIVATE_KEY: privateKey,
+            GITHUB_API_URL: api, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output,
+          } = process.env
+          if (!clientId || !privateKey) throw new Error('Missing Socket PR Bot credentials')
+
+          const now = Math.floor(Date.now() / 1000)
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+          const claims = encode({ iss: clientId, iat: now - 60, exp: now + 540 })
+          const unsigned = encode({ alg: 'RS256', typ: 'JWT' }) + '.' + claims
+          const signature = sign('RSA-SHA256', Buffer.from(unsigned), privateKey.replaceAll('\\n', '\n'))
+          const jwt = unsigned + '.' + signature.toString('base64url')
+
+          async function request(endpoint, body) {
+            const response = await fetch(api + endpoint, {
+              method: body ? 'POST' : 'GET',
+              headers: {
+                accept: 'application/vnd.github+json',
+                authorization: 'Bearer ' + jwt,
+                'content-type': 'application/json',
+                'user-agent': 'SocketDev-workflows',
+              },
+              body: body ? JSON.stringify(body) : undefined,
+              redirect: 'error',
+              signal: AbortSignal.timeout(30_000),
+            })
+            if (!response.ok) throw new Error('GitHub App request failed with HTTP ' + response.status)
+            return response.json()
+          }
+
+          const { id } = await request('/repos/' + repository + '/installation')
+          if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid GitHub App installation')
+          const { token } = await request('/app/installations/' + id + '/access_tokens', {
+            repositories: [repository.split('/')[1]],
+            permissions: { contents: 'write', pull_requests: 'write' },
+          })
+          if (typeof token !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(token)) {
+            throw new Error('Invalid GitHub App token')
+          }
+          console.log('::add-mask::' + token)
+          appendFileSync(output, 'token=' + token + '\n')
+          NODE
+      - name: Open scanner update PR
+        if: steps.verify.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch="bot/scanner-updates/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          title='chore(deps): update scanner pins'
+          files=(
+            .config/security-tools.json
+            security-tools/{jactionlint,skillspector,zizmor}.txt
+            security-tools/package{,-lock}.json
+            security-tools/skillspector-archive.json
+          )
+          attachments="$RUNNER_TEMP/commit-additions.jsonl"
+          : > "$attachments"
+          for file in "${files[@]}"; do
+            if ! git diff --quiet -- "$file"; then
+              base64 -w0 "$file" > "$RUNNER_TEMP/encoded"
+              jq -cn --arg path "$file" --rawfile contents "$RUNNER_TEMP/encoded" \
+                '{path: $path, contents: $contents}' >> "$attachments"
+            fi
+          done
+          test -s "$attachments"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg head "$GITHUB_SHA" \
+            --arg title "$title" --slurpfile additions "$attachments" '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head, message: {headline: $title}, fileChanges: {additions: $additions}}}
+            }' > "$RUNNER_TEMP/commit-request.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" --silent
+          gh api graphql --input "$RUNNER_TEMP/commit-request.json"
+          {
+            printf '%s\n\n' 'These pins keep the shared audit tools up to date. This PR updates releases that have cleared the seven-day soak and refreshes their verified locks.'
+            cat "$RUNNER_TEMP/scanner-summary"
+          } > "$RUNNER_TEMP/pr-body"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$branch" \
+            --title "$title" --body-file "$RUNNER_TEMP/pr-body"
+      - name: Revoke enterprise PR bot token
+        if: always() && steps.bot.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+        run: gh api --method DELETE /installation/token --silent
