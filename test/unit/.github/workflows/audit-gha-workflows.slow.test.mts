@@ -76,7 +76,18 @@ async function runner(
   const project = 'scripts/project-claude-files.mts'
   const installer = 'scripts/install-scanners.sh'
   const pin = 'tool==1 --hash=x # https://example.org/wheel.whl\n'
+  const reviewedTriggerFiles = [
+    'approved-workflows/claude-comment.yml',
+    'scripts/paths/repo.mts',
+    'scripts/reviewed-triggers.mts',
+  ]
   const workflowSha = remote('workflows', {
+    ...Object.fromEntries(
+      reviewedTriggerFiles.map(name => [
+        name,
+        readFileSync(path.join(repoRoot, name), 'utf8'),
+      ]),
+    ),
     'docs/unused.md': 'tool documentation',
     'scripts/check-npm-lock.mts': readFileSync(
       path.join(repoRoot, 'scripts/check-npm-lock.mts'),
@@ -180,8 +191,13 @@ async function runner(
 }
 
 test('scans the consumer commit with the pinned workflow tools', async () => {
+  const approved = '.github/workflows/claude-comment.yml'
   const { env, git, scan, workflowSha } = await runner({
     '.github/workflows/build.yml': 'name: Build',
+    [approved]: readFileSync(
+      path.join(repoRoot, 'approved-workflows/claude-comment.yml'),
+      'utf8',
+    ),
     'CLAUDE.md': 'Repository instructions',
     'skills/sample skill/SKILL.md': 'Sample skill',
     'security-tools/skillspector.txt': 'consumer file',
@@ -219,6 +235,18 @@ test('scans the consumer commit with the pinned workflow tools', async () => {
     expect(args(scanner)[0]).toBe(workspace)
     expect(args(scanner)).toContain(workflow)
   }
+  expect(args('zizmor').slice(args('zizmor').lastIndexOf(workspace))).toEqual([
+    workspace,
+    '--gh-token',
+    'fixture',
+    '--config',
+    path.join(env.RUNNER_TEMP, 'reviewed.yml'),
+    '--no-ignores',
+    '--min-severity',
+    'medium',
+    '--',
+    approved,
+  ])
   expect(args('npm')[0]).toBe(tools)
   const config = path.join(env.RUNNER_TEMP, 'claude-config')
   expect(args('jactionlint')).toEqual(expect.arrayContaining([
