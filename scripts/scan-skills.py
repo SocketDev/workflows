@@ -40,6 +40,7 @@ def scan_skills(manifests):
             print(f"Expected a regular skill manifest: {manifest!r}", file=sys.stderr)
             failure = failure or 1
             continue
+        print(f"Scanning skill {manifest!r}", file=sys.stderr, flush=True)
         directory = os.path.dirname("./" + manifest)
         sys.argv = [
             "skillspector", "scan", directory, "--no-llm",
