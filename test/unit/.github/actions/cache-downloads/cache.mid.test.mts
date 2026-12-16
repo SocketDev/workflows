@@ -158,6 +158,20 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   await run('restore', bulk, 'read', { ZIZMOR_READY: 'true' })
   expect(await fs.readdir(bulk)).not.toContain('linter-wheels')
 
+  // The audit looks for the archive before it requests wheels. A pin alone
+  // does not cover an outage. A verified archive hit does.
+  const wheelOnly = { NODE_ARCHIVE: '', ZIZMOR_SHA256: '' }
+  const archiveOnly = { NODE_ARCHIVE: '', LINTERS: '' }
+  const retry = path.join(root, 'retry')
+  await run('restore', retry, 'read', { ...archiveOnly, ZIZMOR_SHA256: sha(Buffer.from('missing')) })
+  await run('restore', retry, 'read', wheelOnly)
+  expect(await fs.readFile(path.join(retry, 'linter-wheels', wheel))).toEqual(wheelBytes)
+  const recovered = path.join(root, 'recovered')
+  await run('restore', recovered, 'read', archiveOnly)
+  await run('restore', recovered, 'read', wheelOnly)
+  expect(await fs.readdir(recovered)).toContain('zizmor-hit')
+  expect(await fs.readdir(recovered)).not.toContain('linter-wheels')
+
   // Once the updater changes the lock, the old archive stays out of the job.
   const updated = path.join(root, 'updated')
   await run('restore', updated, 'read', { ZIZMOR_SHA256: '' })

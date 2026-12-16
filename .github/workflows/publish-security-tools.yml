@@ -1,0 +1,79 @@
+name: Publish security tools
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .config/runtimes.json
+      - .github/workflows/publish-security-tools.yml
+      - scripts/archive-pin.sh
+      - scripts/publish-archive.sh
+      - scripts/install-python.sh
+      - scripts/install-scanners.sh
+      - scripts/scanner_wheels.py
+      - scripts/skillspector/package.sh
+      - scripts/skillspector/apply-backport.sh
+      - scripts/skillspector/reuse-text-views.patch
+      - scripts/agentshield/package.sh
+      - scripts/zizmor/package.sh
+      - scripts/check-npm-lock.mts
+      - scripts/install-node.sh
+      - security-tools/**
+concurrency:
+  group: publish-security-tools-${{ github.ref }}
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  publish:
+    name: Package and publish security tools
+    if: ${{ github.repository == 'SocketDev/workflows' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      packages: write # Publish the checked archive to GHCR.
+    steps:
+      - name: Fetch the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+      - name: Install verified Python
+        run: bash scripts/install-python.sh
+      - name: Install verified ORAS
+        run: |
+          asset=oras_1.4.0_linux_amd64.tar.gz
+          url=https://github.com/oras-project/oras/releases/download/v1.4.0
+          curl -fsSL --retry 3 "$url/$asset" -o "$RUNNER_TEMP/$asset"
+          oras_sha=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+          printf '%s  %s\n' "$oras_sha" "$RUNNER_TEMP/$asset" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP" oras
+      - name: Find missing archives and fetch pinned wheels
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-archive.sh plan
+      - name: Install verified Node.js
+        if: ${{ steps.plan.outputs.agentshield }}
+        run: bash scripts/install-node.sh
+      - name: Package AgentShield
+        if: ${{ steps.plan.outputs.agentshield }}
+        run: bash scripts/agentshield/package.sh
+      - name: Package SkillSpector
+        if: ${{ steps.plan.outputs.skillspector }}
+        run: bash scripts/skillspector/package.sh
+      - name: Build the pinned zizmor commit
+        if: ${{ steps.plan.outputs.zizmor }}
+        run: bash scripts/zizmor/package.sh
+      - name: Publish to GHCR
+        if: ${{ steps.plan.outputs.changed }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-archive.sh publish
+      - name: Check public access without a login
+        run: bash scripts/publish-archive.sh check

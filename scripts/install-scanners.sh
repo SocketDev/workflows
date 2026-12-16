@@ -16,9 +16,13 @@ done
 
 # Validate the complete lock before curl or pip can act on any entry.
 urls_text=$(python3.12 -I -B -S scripts/scanner_wheels.py --urls "$@")
-if [[ ! -f "$RUNNER_TEMP/$group-hit" ]]; then
-  urls=()
-  while IFS= read -r url; do urls+=("$url"); done <<< "$urls_text"
+urls=()
+if [[ "$group" == linter-wheels || ! -f "$RUNNER_TEMP/$group-hit" ]]; then
+  while IFS= read -r url; do
+    [[ -f "$wheels/${url##*/}" ]] || urls+=("$url")
+  done <<< "$urls_text"
+fi
+if (( ${#urls[@]} )); then
   mkdir -p "$wheels"
   curl --fail-early -fsS --retry 2 --proto '=https' --globoff \
     --parallel --parallel-max 8 --output-dir "$wheels" \
