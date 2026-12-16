@@ -77,12 +77,14 @@ jobs:
           git ls-files -z -- .github/workflows/actions.lock >> "$lint_files"
           if [[ -s "$lint_files" ]]; then
             linters+=(jactionlint)
-            # Downstream lookup findings only warn, so unchanged inputs skip the API.
+            audit_paths+=(.github/workflows/actions.lock)
+            # Git compares the link itself, so a changed target can look unchanged.
             if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ||
                   ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
                ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null ||
-               ! git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-                 "${audit_paths[@]}" .github/workflows/actions.lock; then
+               ! git diff --quiet --no-renames "$BASE_SHA" HEAD -- "${audit_paths[@]}" ||
+               ! modes=$(git ls-files --format='%(objectmode)' -- "${audit_paths[@]}") ||
+               [[ "$modes" == *120000* ]]; then
               echo 'online=true' >> "$GITHUB_OUTPUT"
             fi
           fi

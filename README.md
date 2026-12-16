@@ -64,7 +64,8 @@ Keep secrets and private repo details out of the PR.
   [Import scan](https://github.com/SocketDev/workflows/pull/44)
 - **GitHub.** jactionlint checks action and workflow names, refs, and paths
   with GitHub. Other repos skip these lookups when a change leaves workflows,
-  actions, Dependabot config, and `actions.lock` as they were.
+  actions, Dependabot config, and `actions.lock` as they were. If any of
+  those files is a symlink, we still check GitHub. Its target can change.
 - **Images.** Pin images by digest to skip registry lookups. Otherwise,
   jactionlint sends names and tags to Docker Hub (`auth.docker.io` and
   `registry-1.docker.io`) or `ghcr.io`. Only GHCR can get the job token,

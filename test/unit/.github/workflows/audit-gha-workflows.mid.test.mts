@@ -63,12 +63,17 @@ test.each([
 
 test.each([
   ['SocketDev/consumer', 'src/app.mts', undefined],
+  ['SocketDev/consumer', 'src/app.mts', undefined, 'unrelated'],
+  ['SocketDev/consumer', 'src/app.mts', 'true', '.github/workflows/build.yml'],
+  ['SocketDev/consumer', 'src/app.mts', 'true', '.github/workflows/actions.lock'],
+  ['SocketDev/consumer', 'src/app.mts', 'true', '.github/dependabot.yml'],
+  ['SocketDev/consumer', 'src/app.mts', 'true', 'tools/setup/action.yaml'],
   ['SocketDev/consumer', '.github/workflows/build.yml', 'true'],
   ['SocketDev/consumer', 'tools/setup/action.yaml', 'true'],
   ['SocketDev/consumer', '.github/workflows/actions.lock', 'true'],
   ['SocketDev/consumer', '.github/dependabot.yml', 'true'],
   ['SocketDev/workflows', 'src/app.mts', 'true'],
-] as const)('in %s a change to %s sets online lookups to %s', async (repo, changed, online) => {
+] as const)('in %s a change to %s sets online lookups to %s (#%#)', async (repo, changed, online, link) => {
   const { root } = await temporaryRepo()
   const env = {
     PATH: process.env.PATH,
@@ -88,7 +93,10 @@ test.each([
   git('init', '-q')
   for (const file of files) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
-    writeFileSync(path.join(root, file), 'before')
+    if (file !== link) writeFileSync(path.join(root, file), 'before')
+  }
+  if (link) {
+    symlinkSync(path.relative(path.dirname(link), changed), path.join(root, link))
   }
   git('add', '.')
   git('commit', '-qm', 'base')
