@@ -7,9 +7,6 @@ See the [audit guide](README.md) for scanner rules and setup.
 
 - Do only the work requested. Prefer edits to new files. Add docs only on request.
 - If a request comes up twice in separate contexts, ask whether to record it here.
-- Check peer guidance in `socket-cli`, `socket-packageurl-js`, `socket-registry`,
-  `socket-sdk-js`, and `workflows`. Share common patterns when those repos are
-  in scope.
 
 ## Security
 

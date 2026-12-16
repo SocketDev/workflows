@@ -91,12 +91,15 @@ The scan still runs.
 
 ## What the audit reads and sends
 
-- **Git.** Each checkout pins one commit. Claude-only checks fetch config
-  files. Links, workflows, and skills need the full tree.
+- **Git.** The audit pins its inputs to the commit it checks. Workflow checks
+  and tracked symlinks require a full working tree. Claude-only checks populate
+  just their inputs when there are no tracked symlinks. The skill audit lists
+  tracked paths first and checks out files when it needs to scan them.
 - **Claude.** Shell and exec hooks in settings and plugin `hooks/hooks.json`
-  must use tracked scripts. A missing or linked hook script fails. In JSON and
-  Markdown copies, the exact quoted bearer values `socket-test-fake-token`
-  and `socket-lib-test-fake-token` count as test data.
+  must use tracked scripts. A missing or linked hook script fails. Before
+  AgentShield scans the JSON and Markdown copies, the audit replaces two exact
+  quoted fixture bearer strings with a placeholder.
+  [Fixture bearer handling](scripts/project-claude-files.mts)
 - **Imported rules.** If the Claude guide points to the root `AGENTS.md`, the
   audit reads that file from the commit it checks. The Claude checks see the guide
   with those rules in place. AgentShield also reports on `AGENTS.md` itself.
