@@ -13,9 +13,13 @@ if [[ ! -s "$files.reviewed" ]]; then
   exit 0
 fi
 
-# Check triggers on every unapproved file. Share one online pass for all other rules.
+# Check triggers on unreviewed files. Offline, zizmor can't tell which
+# checkout version a SHA pins, so leave credential checks to the online pass.
 status=0
-scan --offline --no-config < "$files" || status=$?
+printf 'rules:\n  artipacked:\n    disable: true\n' > "$RUNNER_TEMP/offline.yml"
+scan --offline --config "$RUNNER_TEMP/offline.yml" < "$files" || status=$?
+
+# Check every file online, even if the trigger check failed.
 printf 'rules:\n  dangerous-triggers:\n    disable: true\n' > "$RUNNER_TEMP/reviewed.yml"
 cat "$files" "$files.reviewed" | scan --gh-token "$GH_TOKEN" --config "$RUNNER_TEMP/reviewed.yml" || status=$?
 exit "$status"
