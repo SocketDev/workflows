@@ -5,7 +5,7 @@ can merge. GitHub rulesets use custom properties to pick which repos to check.
 
 ## Fix a failed check
 
-1. Open **Checks** → **Audit GitHub Actions** on the PR.
+1. Open **Checks** → **Audit GitHub Actions** or **Audit Skills** on the PR.
 2. Find the first failed step. **Require successful scans** shows the final
    result. Scroll up for the cause.
 3. Check all alerts. The other scans still run.
@@ -21,6 +21,16 @@ can merge. GitHub rulesets use custom properties to pick which repos to check.
 zizmor catches bot checks that jactionlint can miss. All jactionlint alerts
 block PRs here. Other repos get warnings for extra policy rules. The [audit](.github/workflows/audit-gha-workflows.yml)
 ignores local lint settings and inline exceptions.
+
+### Reuse a skill scan
+
+Skill scans run alongside the workflow checks. A PR to the default branch
+can skip unchanged skills if the same audit passed on the same base tree
+and runner image. Only pushes to that branch save proof. CI checks the
+branch and hash with GitHub before it trusts a hit.
+
+On a miss, CI checks past runs. Without proof, it scans every skill. Live
+OSV checks always scan every skill.
 
 ## Set up Claude on comments
 

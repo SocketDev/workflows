@@ -1,0 +1,196 @@
+"""Reuse trusted scan coverage for unchanged, local skill trees."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from itertools import islice
+from pathlib import Path
+
+SHA = re.compile(r"[0-9a-f]{40}")
+REPO = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")
+
+
+def git(*args, env=None):
+    return subprocess.check_output(
+        ["git", *args], env=env, stderr=subprocess.DEVNULL, timeout=15
+    )
+
+
+def api(endpoint):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", endpoint], stderr=subprocess.DEVNULL, timeout=8
+    ))
+
+
+def receipt_key(env):
+    workflow = env.get("WORKFLOW_SHA", "")
+    image = env.get("ImageVersion", "")
+    # This repo's own PRs can edit the workflow that issues the receipt.
+    if (env.get("GITHUB_REPOSITORY", "").lower() == "socketdev/workflows"
+            or not SHA.fullmatch(workflow)
+            or not image
+            or env.get("SOCKET_LIVE_OSV") == "true"):
+        return None
+    return hashlib.sha256(f"{workflow}\0{image}".encode()).hexdigest()
+
+
+def valid_id(value):
+    return type(value) is int and value > 0
+
+
+def has_receipt(repo, run, receipt, get):
+    run_id, attempt = run["id"], run["run_attempt"]
+    if not valid_id(run_id) or not valid_id(attempt):
+        return False
+    jobs = get(
+        f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+        "?per_page=100"
+    )
+    for job in jobs["jobs"]:
+        if (job["name"] != "Audit Skills"
+                or job["conclusion"] != "success"):
+            continue
+        steps = {step["name"]: step["conclusion"] for step in job["steps"]}
+        if (steps.get("Scan tracked skills") in {"success", "skipped"}
+                and steps.get(f"SkillSpector coverage {receipt}") == "success"):
+            return True
+    return False
+
+
+def trusted_base(repo, run_id, base, branch, receipt, get=api):
+    endpoint = f"repos/{repo}/actions/runs"
+    workflow = get(f"{endpoint}/{run_id}")["workflow_id"]
+    if not valid_id(workflow):
+        return False
+
+    def runs(head):
+        reply = get(f"{endpoint}?status=success&head_sha={head}&per_page=30")
+        return (run for run in reply["workflow_runs"]
+                if valid_id(run["workflow_id"]) and run["workflow_id"] == workflow
+                and run["conclusion"] == "success"
+                and run["head_sha"] == head)
+
+    base_runs = (run for run in runs(base) if run["event"] == "merge_group"
+                 or (run["event"] == "push" and run["head_branch"] == branch))
+    for run in islice(base_runs, 2):
+        if has_receipt(repo, run, receipt, get):
+            return True
+
+    # Squash merges replace the commit SHA, but the audited tree can be equal.
+    pulls = get(f"repos/{repo}/commits/{base}/pulls?per_page=10")
+    for pull in pulls:
+        if (pull["merge_commit_sha"] != base or not pull["merged_at"]
+                or pull["base"]["ref"] != branch):
+            continue
+        head = pull["head"]["sha"]
+        if SHA.fullmatch(head):
+            pr_runs = (run for run in runs(head)
+                       if run["event"] == "pull_request")
+            return any(has_receipt(repo, run, receipt, get)
+                       for run in islice(pr_runs, 2))
+        break
+    return False
+
+
+def has_indirect_inputs(commit, roots):
+    return any(
+        entry.startswith((b"120000 ", b"160000 "))
+        for entry in git("--literal-pathspecs", "ls-tree", "-rz", commit, "--", *roots).split(b"\0")
+    )
+
+
+def changed_skills(base, skills):
+    roots = {skill.rpartition(b"/")[0] for skill in skills}
+    # A top-level SKILL.md covers the entire repository.
+    if b"" in roots:
+        roots.clear()
+    if has_indirect_inputs("HEAD", roots) or has_indirect_inputs(base, roots):
+        return skills
+    changed = git(
+        "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
+        base, "HEAD", "--",
+    ).split(b"\0")
+    directories = set()
+    for file in filter(None, changed):
+        if file.rpartition(b"/")[2] == b".gitattributes":
+            return skills
+        while file:
+            file = file.rpartition(b"/")[0]
+            directories.add(file)
+    return [skill for skill in skills
+            if skill.rpartition(b"/")[0] in directories]
+
+
+def select(skills, receipt, env, cache=None):
+    repo = env.get("GITHUB_REPOSITORY", "")
+    run_id = env.get("GITHUB_RUN_ID", "")
+    base = env.get("AUDIT_BASE_SHA", "")
+    branch = env.get("DEFAULT_BRANCH", "")
+    base_ref = env.get("AUDIT_BASE_REF", "").removeprefix("refs/heads/")
+    event = env.get("GITHUB_EVENT_NAME")
+    if (not receipt
+            or event not in {"pull_request", "merge_group"}
+            or not branch
+            or base_ref != branch
+            or not REPO.fullmatch(repo)
+            or not run_id.isascii() or not run_id.isdecimal()
+            or not SHA.fullmatch(base)):
+        return skills
+
+    if event == "pull_request":
+        # GitHub's pull_request checkout is a merge commit with the base first.
+        header = git("cat-file", "-p", "HEAD").partition(b"\n\n")[0]
+        parents = [line for line in header.splitlines()
+                   if line.startswith(b"parent ")]
+        if len(parents) != 2 or parents[0] != b"parent " + base.encode():
+            return skills
+
+    try:
+        git("cat-file", "-e", f"{base}^{{commit}}")
+    except subprocess.CalledProcessError:
+        credentials = f"x-access-token:{env['GH_TOKEN']}".encode()
+        token = base64.b64encode(credentials).decode("ascii")
+        git("fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", base, env={
+            **env,
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {token}",
+        })
+    selected = changed_skills(base, skills)
+    if selected == skills:
+        return skills
+    tree = git("rev-parse", f"{base}^{{tree}}").strip().decode("ascii")
+    proof = f"{receipt}-{tree}"
+    # Only a successful audit of this exact base tree can authorize a skip.
+    if cache and cache.transfer(f"skill:{base}:{proof}", 1) == b"1":
+        return selected
+    return selected if trusted_base(repo, run_id, base, branch, proof) else skills
+
+
+def main(path, cache=None):
+    skills = [item for item in path.read_bytes().split(b"\0") if item]
+    receipt = receipt_key(os.environ)
+    try:
+        selected = select(skills, receipt, os.environ, cache) if skills else skills
+    except (
+        KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError
+    ):
+        print("Could not verify the base audit. Scanning all tracked skills.")
+        selected = skills
+    if selected != skills:
+        path.write_bytes(b"\0".join(selected) + (b"\0" if selected else b""))
+    print(f"SkillSpector will scan {len(selected)} of {len(skills)} skills.")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        if selected:
+            print("scan=true", file=output)
+        if receipt and skills:
+            tree = git("rev-parse", "HEAD^{tree}").strip().decode("ascii")
+            print(f"receipt={receipt}-{tree}", file=output)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

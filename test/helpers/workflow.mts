@@ -18,7 +18,7 @@ const workflow = parse(
     'utf8',
   ),
 )
-const steps: Step[] = workflow.jobs.zizmor.steps
+const steps: Step[] = [...workflow.jobs.zizmor.steps, ...workflow.jobs.skills.steps]
 
 export function workflowStep(name: string): Step {
   const step = steps.find((step) => step.name === name)

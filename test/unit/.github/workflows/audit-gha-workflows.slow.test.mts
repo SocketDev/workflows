@@ -61,6 +61,7 @@ async function runner(
     const dir = path.join(remotes, 'SocketDev', name + '.git')
     mkdirSync(dir, { recursive: true })
     git(dir, 'init', '-q')
+    git(dir, 'config', 'uploadpack.allowFilter', 'true')
     git(dir, 'commit', '--allow-empty', '-qm', 'parent')
     for (const [name, contents] of Object.entries(files))
       file(dir, name, contents)
@@ -147,6 +148,11 @@ async function runner(
   }
   run('Fetch the event commit')
   run('Select scanners')
+  const skillWorkspace = path.join(workspace, 'skill-job')
+  mkdirSync(skillWorkspace)
+  execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Find tracked skills').run], {
+    cwd: skillWorkspace, env: { ...env, GH_TOKEN: 'fixture' },
+  })
   Object.assign(
     outputs,
     Object.fromEntries(
@@ -156,7 +162,7 @@ async function runner(
         .map((line) => line.split('=')),
     ),
   )
-  if (outputs.linters || outputs.skillspector || outputs.agentshield)
+  if (outputs.linters || outputs.agentshield)
     run('Check out scanner inputs')
   run('Locate the scanner tools')
   env.WORKFLOW_TOOLS = readFileSync(env.GITHUB_ENV, 'utf8')
@@ -203,6 +209,14 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     'security-tools/skillspector.txt': 'consumer file',
   })
   const workspace = path.join(env.GITHUB_WORKSPACE, 'target')
+  const skillRoot = path.join(env.GITHUB_WORKSPACE, 'skill-job/target')
+  const skill = path.join(skillRoot, 'skills/sample skill/SKILL.md')
+  expect(existsSync(skill)).toBe(false)
+  execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Check out skill inputs').run], {
+    cwd: skillRoot, env: { ...env, GH_TOKEN: 'fixture' },
+  })
+  expect(readFileSync(skill, 'utf8')).toBe('Sample skill')
+  expect(git(skillRoot, 'config', '--local', '--list')).not.toMatch(/extraheader|fixture:/i)
   const tools = env.WORKFLOW_TOOLS
   expect(git(workspace, 'rev-parse', 'HEAD')).toBe(env.GITHUB_SHA)
   expect(git(tools, 'rev-parse', 'HEAD')).toBe(workflowSha)

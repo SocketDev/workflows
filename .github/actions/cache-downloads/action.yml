@@ -2,9 +2,13 @@ name: Cache verified downloads
 description: Restore or save scanner downloads in the consumer repository.
 inputs:
   mode:
-    description: restore or save
+    description: restore, save, select-skills or save-coverage
     required: true
 outputs:
+  scan:
+    description: Run SkillSpector on the selected skills.
+  receipt:
+    description: Scanner inputs and tree covered by a successful scan.
   save:
     description: Some selected downloads still need caching.
 runs:

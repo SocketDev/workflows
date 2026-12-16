@@ -235,3 +235,101 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   await run('restore', invalid)
   expect(await fs.readdir(invalid)).toEqual([])
 })
+
+test('only the default branch can supply a receipt for the exact base', { timeout: 30_000 }, async () => {
+  const { root } = await temporaryRepo()
+  const { base, blobs, methods } = await cacheService()
+  const target = path.join(root, 'target')
+  const input = path.join(root, 'skill-files')
+  const output = path.join(root, 'output')
+  const calls = path.join(root, 'calls')
+  await fs.mkdir(path.join(target, 'skill'), { recursive: true })
+  await fs.writeFile(path.join(target, 'skill/SKILL.md'), 'example')
+  await fs.writeFile(path.join(root, 'gh'), [
+    '#!/bin/sh',
+    'case "$2" in',
+    '  */actions/caches?ref=refs%2Fheads%2Fmain* ) cat "$RUNNER_TEMP/listing" ;;',
+    '  *) echo called >> "$RUNNER_TEMP/calls"; exit 1 ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  async function git(...args: string[]) {
+    const { stdout } = await execute('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+      '-c', 'commit.gpgsign=false', ...args], { cwd: target })
+    return stdout.trim()
+  }
+  await git('init', '-q')
+  await git('add', '.')
+  await git('commit', '-qm', 'base')
+  const commit = await git('rev-parse', 'HEAD')
+  const env = {
+    PATH: root + path.delimiter + process.env.PATH,
+    AUDIT_PYTHON: process.env.AUDIT_PYTHON,
+    RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot, GITHUB_WORKSPACE: root,
+    GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'SocketDev/example',
+    GITHUB_REPOSITORY_ID: '123', GITHUB_RUN_ID: '99', AUDIT_BASE_SHA: commit,
+    AUDIT_BASE_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main',
+    WORKFLOW_SHA: 'a'.repeat(40), ImageVersion: '20261216',
+    ACTIONS_RUNTIME_TOKEN: 'fixture', ACTIONS_RESULTS_URL: base,
+    GITHUB_SHA: commit, GITHUB_REF: 'refs/heads/main',
+  }
+  async function run(mode: string, extra: Record<string, string> = {}) {
+    await fs.writeFile(output, '')
+    await fs.writeFile(calls, '')
+    await fs.writeFile(input, 'skill/SKILL.md\0')
+    await execute(process.execPath, [action], {
+      env: { ...env, INPUT_MODE: mode, GITHUB_EVENT_NAME: 'merge_group', ...extra },
+    })
+    return fs.readFile(output, 'utf8')
+  }
+  const full = await run('select-skills', { GITHUB_EVENT_NAME: 'push' })
+  const receipt = full.match(/^receipt=(.+)$/m)![1]
+  const push = { SKILL_RECEIPT: receipt, GITHUB_EVENT_NAME: 'push' }
+  await run('save-coverage', { ...push, GITHUB_EVENT_NAME: 'pull_request' })
+  await run('save-coverage', { ...push, GITHUB_REF: 'refs/heads/other' })
+  await run('save-coverage', { ...push, ACTIONS_CACHE_MODE: 'none' })
+  expect(methods).toEqual([])
+  await run('save-coverage', push)
+  expect(blobs.size).toBe(1)
+  const [key] = blobs.keys()
+  async function listing(ref: string) {
+    const version = sha(Buffer.from('1'))
+    await fs.writeFile(path.join(root, 'listing'), JSON.stringify({
+      actions_caches: [{ ref, key, version }],
+    }))
+  }
+  await listing('refs/pull/42/merge')
+  expect(await run('select-skills')).toContain('scan=true')
+  expect(await fs.readFile(calls, 'utf8')).toBe('called\n')
+  await listing('refs/heads/main')
+  expect(await run('select-skills', { AUDIT_BASE_REF: 'other' })).toContain('scan=true')
+  await git('switch', '-qc', 'change')
+  await git('commit', '--allow-empty', '-qm', 'head')
+  await git('switch', '--detach', commit)
+  await git('merge', '--no-ff', '-qm', 'merge', 'change')
+  expect(await run('select-skills', { GITHUB_EVENT_NAME: 'pull_request' })).not.toContain('scan=true')
+  expect(await run('select-skills')).not.toContain('scan=true')
+  expect(await fs.readFile(calls, 'utf8')).toBe('')
+  expect(await fs.readFile(input, 'utf8')).toBe('')
+  for (const extra of [
+    { ACTIONS_CACHE_MODE: 'none' }, { ACTIONS_RESULTS_URL: 'http://127.0.0.1:1' },
+    { GITHUB_REPOSITORY_ID: '456' }, { ImageVersion: 'new' }, { WORKFLOW_SHA: 'b'.repeat(40) },
+    { ACTIONS_CACHE_MODE: 'write-only' },
+  ] as Record<string, string>[]) {
+    expect(await run('select-skills', extra)).toContain('scan=true')
+    expect(await fs.readFile(calls, 'utf8')).toBe('called\n')
+  }
+  methods.length = 0
+  expect(await run('select-skills', { SOCKET_LIVE_OSV: 'true' })).toContain('scan=true')
+  expect(methods).toEqual([])
+  await fs.writeFile(path.join(target, 'skill/SKILL.md'), 'changed')
+  await git('commit', '-qam', 'change skill')
+  expect(await run('select-skills')).toContain('scan=true')
+  expect(methods).toEqual([])
+  const next = await git('rev-parse', 'HEAD')
+  expect(await run('select-skills', { AUDIT_BASE_SHA: next })).toContain('scan=true')
+  for (const blob of blobs.values()) blob[0] ^= 1
+  await git('restore', '--source=' + commit, '--staged', '--worktree', 'skill/SKILL.md')
+  await git('commit', '-qm', 'restore skill')
+  expect(await run('select-skills')).toContain('scan=true')
+  expect(await fs.readFile(calls, 'utf8')).toBe('called\n')
+})
