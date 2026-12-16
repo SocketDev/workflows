@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-// Match only the two quoted test values. Keep the rest of the line intact.
+// Match complete, quoted fixture bearer strings in the scan copy.
 export function normalizeFixtureBearers(text: string) {
   return text.replace(/(["'])Bearer socket-(?:lib-)?test-fake-token\1/g, '$1Bearer YOUR_TOKEN_HERE$1')
 }
