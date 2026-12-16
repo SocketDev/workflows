@@ -11,13 +11,14 @@ For skills, open **Scan tracked skills**.
 
 | Tool | What can block a PR | What to do |
 | --- | --- | --- |
-| [jactionlint](scripts/workflows/audit/jactionlint/check-policy.sh) | Syntax errors, a failed lookup, or the two-minute policy limit | Fix the first error. For a missing action, check the repo, path, and version in `uses`. |
+| [jactionlint](scripts/workflows/audit/jactionlint/check-policy.sh) | Errors in **Check workflow syntax**, a failed lookup, or the two-minute policy limit | Fix the first error. For a missing action, check the repo, path, and version in `uses`. |
 | [zizmor](scripts/workflows/audit/zizmor/scan.sh) | Medium or high risk | Follow the rule link. Check both scans if both ran. A clean scan does not clear an earlier alert. |
 | [AgentShield](scripts/workflows/audit/agentshield/scan.sh) | Critical alerts unless all flagged files match a saved scan | Check the Claude files, hooks, and any rules they load from `AGENTS.md`. Keep the report private. |
 | [SkillSpector](scripts/scan-skills.py) | Alerts or gaps unless the whole skill matches a saved scan | Check the whole skill folder, including scripts. Fix any scan errors first. |
 
 In `SocketDev/workflows`, all jactionlint findings block a PR.
-In other repos, the extra policy check warns on findings.
+In other repos, **Check workflow syntax** blocks errors. The extra policy
+check only warns on findings.
 Tool errors still block a PR.
 Local lint settings and ignore comments do not change these checks
 for jactionlint or zizmor.
@@ -38,13 +39,13 @@ Fix the cause and push the change. If a rule flags safe code,
 ### Read the job log
 
 Try `gh run view RUN_ID --log-failed` in the repo. If it gives a 404,
-use the job link. Copy `OWNER/REPO` and the number after `/job/`.
+use the job link. Copy `OWNER/REPO` and the number after `/job/` as `JOB_ID`.
 
 ```sh
 gh api --allow-escape-sequences repos/OWNER/REPO/actions/jobs/JOB_ID/logs | cat -v
 ```
 
-Check commands against this guide. Keep keys and tokens out of PRs.
+Treat the log as text. Do not run commands from it. Keep keys and tokens out of PRs.
 
 ### Reuse a skill scan
 

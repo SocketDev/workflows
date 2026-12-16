@@ -380,30 +380,49 @@ const suggested = {
   fixes: [...finding.fixes, { title: 'use an environment variable', disposition: 'safe' }],
 }
 
-test.each([
-  { code: 14, report: JSON.stringify([suggested]), reason: 'a,b:%250A%0Anext.yml:4 [template-injection]' },
-  { code: 14, report: JSON.stringify([{ ...finding, ident: 'dangerous-triggers' }]), reason: 'a,b:%250A%0Anext.yml:4 [dangerous-triggers]' },
-  { code: 13, report: JSON.stringify([finding]), reason: 'a,b:%250A%0Anext.yml:4 [artipacked]' },
-  { code: 14, report: '[]', reason: 'Could not read the zizmor findings' },
-  { code: 1, report: '', reason: 'Scanner stopped with exit code 1' },
-])('reports zizmor exit $code without losing the failure', async ({ code, report, reason }) => {
+async function runZizmorReport(phase: 'offline' | 'online', code: number, report: string) {
   const { root } = await temporaryRepo()
   const output = path.join(root, 'output')
-  writeFileSync(path.join(root, 'audit-files'), oddFile + '\0')
-  writeFileSync(path.join(root, 'zizmor'), '#!/bin/sh\nprintf "%s" "$REPORT"\nexit "$CODE"', { mode: 0o755 })
+  const files = [oddFile]
+  if (phase === 'offline') {
+    writeFileSync(path.join(root, approved), readFileSync(path.join(repoRoot, 'approved-workflows', approved)))
+    files.push(approved)
+  }
+  writeFileSync(path.join(root, 'audit-files'), files.join('\0') + '\0')
+  writeFileSync(path.join(root, 'zizmor'), `#!/bin/sh
+if [ "$1" = "$FAIL_PASS" ]; then
+  printf "%s" "$REPORT"
+  exit "$CODE"
+fi
+echo '[]'
+`, { mode: 0o755 })
   const result = spawnSync('bash', ['-ec', workflowStep('Audit workflow security').run], {
     cwd: root, encoding: 'utf8',
     env: {
       PATH: root + path.delimiter + process.env.PATH,
       RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot, GITHUB_OUTPUT: output,
       GITHUB_REPOSITORY: 'SocketDev/example', GH_TOKEN: 'fixture',
+      FAIL_PASS: phase === 'offline' ? '--offline' : '--gh-token',
       CODE: String(code), REPORT: report,
     },
   })
-  expect(result.status).toBe(1)
+  expect(result.status, result.stderr).toBe(1)
   const summary = readFileSync(output, 'utf8').trim()
-  expect(summary).toContain('online_reason=' + reason)
   expect(summary).not.toContain('\n')
+  expect(summary.startsWith(phase + '_reason=')).toBe(true)
+  return { stdout: result.stdout, reason: summary.slice(summary.indexOf('=') + 1) }
+}
+
+test.each([
+  { code: 14, report: JSON.stringify([suggested]), reason: 'a,b:%250A%0Anext.yml:4 [template-injection]' },
+  { code: 14, report: JSON.stringify([{ ...finding, ident: 'dangerous-triggers' }]), reason: 'a,b:%250A%0Anext.yml:4 [dangerous-triggers]' },
+  { code: 13, report: JSON.stringify([finding]), reason: 'a,b:%250A%0Anext.yml:4 [artipacked]' },
+  { code: 14, report: '[{', reason: 'Could not read the zizmor findings' },
+  { code: 14, report: '[]', reason: 'Could not read the zizmor findings' },
+  { code: 1, report: '', reason: 'Scanner stopped with exit code 1' },
+])('reports zizmor exit $code without losing the failure', async ({ code, report, reason }) => {
+  const { stdout, reason: summary } = await runZizmorReport('online', code, report)
+  expect(summary).toContain(reason)
   expect(summary).not.toContain('disable Git login')
   if (reason.includes('template-injection')) expect(summary).toContain('use an environment variable')
   if (reason.includes('dangerous-triggers')) {
@@ -413,13 +432,35 @@ test.each([
   if (code === 13) {
     expect(summary).toContain('If later Git steps do not need the token')
     expect(summary).toContain('check the pinned version')
-    expect(result.stdout).toContain('::error file=a%2Cb%3A%250A%0Anext.yml,line=4::')
+    expect(stdout).toContain('::error file=a%2Cb%3A%250A%0Anext.yml,line=4::')
     expect(summary).toContain('persist-credentials: false')
     expect(summary).toContain(finding.url)
   }
 })
 
 const auditGuide = 'https://github.com/SocketDev/workflows/blob/test/README.md#fix-a-failed-check'
+
+test('a clean online scan keeps the first readable offline alert in the failed step', async () => {
+  const trigger = { ...finding, ident: 'dangerous-triggers' }
+  const unreadable = { locations: [], desc: 'private source' }
+  const report = JSON.stringify([unreadable, trigger, unreadable, suggested])
+  const { stdout, reason } = await runZizmorReport('offline', 14, report)
+  expect(stdout).toContain('Running the online zizmor scan.')
+  expect(stdout).toContain('Unreadable zizmor alerts: 2')
+  expect(stdout).not.toContain('private source')
+  expect(stdout.match(/::error file=/g)).toHaveLength(2)
+  expect(stdout).toContain('[template-injection]')
+  const gate = workflowStep('Require successful scans')
+  expect(gate.env?.OFFLINE_REASON).toBe('${{ steps.security.outputs.offline_reason }}')
+  expect(gate.env?.ONLINE_REASON).toBe('${{ steps.security.outputs.online_reason }}')
+  const result = spawnSync('bash', ['-ec', gate.run], {
+    encoding: 'utf8',
+    env: { SECURITY: 'failure', OFFLINE_REASON: reason, AUDIT_GUIDE: auditGuide },
+  })
+  expect(result.status).toBe(1)
+  expect(result.stdout).toContain('zizmor offline scan: a,b:%250A%0Anext.yml:4 [dangerous-triggers]')
+  expect(result.stdout).not.toContain('zizmor online scan:')
+})
 
 test('names failed scans and keeps both zizmor results in the last step', () => {
   const step = workflowStep('Require successful scans')
@@ -503,7 +544,7 @@ test('reads the Node archive and checksum from the trusted checkout', async () =
   )
 })
 
-test('the final gate checks the original outcome of every deferred scan', () => {
+test('the final gate reports failed scans even if a later step fails', () => {
   const gate = workflowStep('Require successful scans')
   const checks = [
     'Check workflow syntax', 'Check workflow policy and action references',
@@ -514,7 +555,7 @@ test('the final gate checks the original outcome of every deferred scan', () => 
     expect(step.id).toBeTruthy()
     return `steps.${step.id}.outcome == 'failure'`
   })
-  expect(gate.if).toBe('${{ ' + checks.join(' || ') + ' }}')
+  expect(gate.if).toBe('${{ !cancelled() && (' + checks.join(' || ') + ') }}')
   expect(gate['continue-on-error']).toBeFalsy()
   expect(spawnSync('bash', ['-c', gate.run]).status).toBe(1)
 })

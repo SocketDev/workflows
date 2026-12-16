@@ -33,38 +33,55 @@ function guidance({ ident, desc, fixes }: Finding, annotation: string) {
   return `${desc} — ${annotation}. ${hint}`
 }
 
-function report(findings: Finding[]) {
-  if (!Array.isArray(findings) || !findings.length) {
-    throw new Error('Expected a non-empty zizmor report.')
+function annotate(finding: Finding) {
+  const { ident, url, locations } = finding
+  const primary = locations.find(loc => loc.symbolic.kind === 'Primary')
+  if (!primary) throw new Error('Missing zizmor finding location.')
+  const file = primary.symbolic.key.Local.verbatim_path
+  const row = primary.concrete.location.start_point.row
+  if (!file || !ident || !url || !Number.isSafeInteger(row) || row < 0) {
+    throw new Error('Invalid zizmor finding.')
   }
-  let first = ''
-  for (const finding of findings) {
-    const { ident, url, locations } = finding
-    const primary = locations.find(loc => loc.symbolic.kind === 'Primary')
-    if (!primary) throw new Error('Missing zizmor finding location.')
-    const file = primary.symbolic.key.Local.verbatim_path
-    const line = primary.concrete.location.start_point.row + 1
-    if (!Number.isSafeInteger(line) || line < 1) throw new Error('Invalid zizmor line number.')
-    const name = escapeData(file).replaceAll(':', '%3A').replaceAll(',', '%2C')
-    const message = escapeData(
-      `${file}:${line} [${ident}] ${guidance(finding, primary.symbolic.annotation)} ${url}`,
-    )
-    console.log(`::error file=${name},line=${line}::${message}`)
-    first ||= message
+  const line = row + 1
+  const name = escapeData(file).replaceAll(':', '%3A').replaceAll(',', '%2C')
+  const message = escapeData(
+    `${file}:${line} [${ident}] ${guidance(finding, primary.symbolic.annotation)} ${url}`,
+  )
+  console.log(`::error file=${name},line=${line}::${message}`)
+  return message
+}
+
+function readFindings(): Finding[] {
+  try {
+    const findings = JSON.parse(readFileSync(0, 'utf8'))
+    if (Array.isArray(findings)) return findings
+  } catch {
+    // A truncated report must still fail the scan.
   }
-  return first
+  return []
 }
 
 const [phase, status] = process.argv.slice(2)
 const output = process.env.GITHUB_OUTPUT
-let reason = `Scanner stopped with exit code ${status}. Open "Audit workflow security" and find the first error after "Running the ${phase} zizmor scan".`
+let reason = ''
 // zizmor returns 13 for medium findings and 14 for high findings.
 if (status === '13' || status === '14') {
-  try {
-    reason = report(JSON.parse(readFileSync(0, 'utf8')))
-  } catch {
-    reason = `Could not read the zizmor findings (exit ${status}). Check that the pinned zizmor version writes json-v1 in SocketDev/workflows.`
+  let skipped = 0
+  for (const finding of readFindings()) {
+    try {
+      const message = annotate(finding)
+      reason ||= message
+    } catch {
+      skipped++
+    }
   }
+  if (!reason) {
+    reason = `Could not read the zizmor findings (exit ${status}). Check that the pinned zizmor version writes json-v1 in SocketDev/workflows.`
+  } else if (skipped) {
+    console.log(`::warning::Unreadable zizmor alerts: ${skipped}. Check the json-v1 report format in SocketDev/workflows.`)
+  }
+} else {
+  reason = `Scanner stopped with exit code ${status}. Open "Audit workflow security" and find the first error after "Running the ${phase} zizmor scan".`
 }
-console.log(`The ${phase} zizmor scan failed. ${reason}`)
+console.log(`The ${phase} zizmor scan failed.`)
 if (output) appendFileSync(output, `${phase}_reason=${reason}\n`)

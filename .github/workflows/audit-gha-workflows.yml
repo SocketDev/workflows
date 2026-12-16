@@ -303,8 +303,9 @@ jobs:
       # Delay the failure so a finding in one scanner cannot skip the others.
       - name: Require successful scans
         if: >-
-          ${{ steps.syntax.outcome == 'failure' || steps.policy.outcome == 'failure' ||
-          steps.security.outcome == 'failure' || steps.claude.outcome == 'failure' }}
+          ${{ !cancelled() &&
+          (steps.syntax.outcome == 'failure' || steps.policy.outcome == 'failure' ||
+          steps.security.outcome == 'failure' || steps.claude.outcome == 'failure') }}
         env:
           SYNTAX: ${{ steps.syntax.outcome }}
           POLICY: ${{ steps.policy.outcome }}
