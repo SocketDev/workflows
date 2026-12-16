@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
+export XDG_CACHE_HOME="$RUNNER_TEMP/policy-cache"
 export PATH="$RUNNER_TEMP/linters/bin:$PATH"
 printf '{}\n' > "$RUNNER_TEMP/jactionlint.yaml"
 # Only downstream policy findings are advisory. A failed lookup or
@@ -9,11 +10,39 @@ flags=(--min-severity=error)
 if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ]]; then
   flags=(--strict-exit)
 fi
-if [[ "$ONLINE" == true ]]; then
-  flags+=(--online=strict --online-token-env=GH_TOKEN)
-else
+
+# A workflow that gained or lost workflow_call can affect unchanged callers.
+standalone_edits() {
+  local file rev
+  [[ "$LOOKUP_BASE" =~ ^[0-9a-f]{40}$ && -s "$changed" ]] || return 1
+  # If every input changed, one online pass already covers the whole list.
+  cmp -s "$changed" "$RUNNER_TEMP/lint-files" && return 1
+  while IFS= read -r -d '' file; do
+    [[ "$file" =~ ^\.github/workflows/[^/]+\.ya?ml$ && ! "$file" =~ /action\.ya?ml$ ]] || return 1
+    for rev in "$LOOKUP_BASE" HEAD; do
+      # Read each on key so a duplicate cannot hide workflow_call.
+      git cat-file blob "$rev:$file" 2>/dev/null |
+        yq -o=json '[to_entries[] | select(.key == "on") | .value]' - |
+        jq -es '
+          length == 1 and (.[0] | length == 1) and (.[0][0] |
+            if type == "object" then keys elif type == "array" then . else [.] end |
+            length > 0 and all(type == "string" and ascii_downcase != "workflow_call")
+          )' >/dev/null || return 1
+    done
+  done < "$changed"
+}
+
+changed="$RUNNER_TEMP/changed-lint-files"
+lookup_flags=(--online=strict --online-token-env=GH_TOKEN)
+mode=(--no-online)
+partial=false
+if [[ "$ONLINE" != true ]]; then
   echo 'Workflow inputs are unchanged. Skipping GitHub lookups.'
-  flags+=(--no-online)
+elif standalone_edits; then
+  echo 'Checking all files offline and looking up only the edited workflows.'
+  partial=true
+else
+  mode=("${lookup_flags[@]}")
 fi
 
 check_policy() {
@@ -29,7 +58,7 @@ check_policy() {
     exit 255
   ' _ jactionlint \
     --config-file "$1" --no-ignores \
-    --profile=default --shellcheck= "${flags[@]}" --
+    --profile=default --shellcheck= "${flags[@]}" "${mode[@]}" --
 }
 
 release_image() {
@@ -61,4 +90,10 @@ YAML
 done < "$RUNNER_TEMP/lint-files"
 if [[ -s "$other_files" ]]; then
   check_policy "$RUNNER_TEMP/jactionlint.yaml" < "$other_files"
+fi
+
+# Keep the full offline policy pass, including rules that compare files.
+if [[ "$partial" == true ]]; then
+  mode=("${lookup_flags[@]}")
+  check_policy "$RUNNER_TEMP/jactionlint.yaml" < "$changed"
 fi

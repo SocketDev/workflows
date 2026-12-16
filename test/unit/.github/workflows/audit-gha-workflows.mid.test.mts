@@ -110,12 +110,85 @@ test.each([
       cwd: root,
       env: { ...env, GITHUB_OUTPUT: output, RUNNER_TEMP: root, GITHUB_REPOSITORY: repo, BASE_SHA: baseSha },
     })
-    return readFileSync(output, 'utf8').match(/^online=(.*)$/m)?.[1]
+    const result = readFileSync(output, 'utf8')
+    if ((link && link !== 'unrelated') || repo === 'SocketDev/workflows' || baseSha !== base) {
+      expect(result).not.toContain('lookup_base=')
+    }
+    return result.match(/^online=(.*)$/m)?.[1]
   }
   expect(plan(base)).toBe(online)
   expect(plan('')).toBe('true')
   expect(plan('0'.repeat(40))).toBe('true')
   expect(plan('--output=/dev/null')).toBe('true')
+})
+
+test.each([
+  ['plain', 'push', '[push, pull_request]', true],
+  ['all files changed', 'push', '[push, pull_request]', false],
+  ['mapping', 'push', '{push: {branches: [main]}}', true],
+  ['was shared', 'workflow_call', 'push', false],
+  ['now shared', 'push', '{workflow_call: {}}', false],
+  ['shared list', 'push', '[push, workflow_call]', false],
+  ['invalid', 'push', '[', false],
+  ['duplicate event key', 'push', 'workflow_call\non: push', false],
+  ['multiple documents', 'push', 'push\n---\nname: extra', false],
+  ['nested event list', 'push', '[[pull_request]]', false],
+  ['missing event', 'push', 'null', false],
+  ['deleted', 'push', '', false],
+  ['added', '', 'push', false],
+  ['shared input', 'push', 'push', false],
+] as const)('scopes online lookups for %s workflows', async (scenario, before, after, partial) => {
+  const { root } = await temporaryRepo()
+  const env = {
+    PATH: root + path.delimiter + process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    RUNNER_TEMP: root,
+    WORKFLOW_TOOLS: repoRoot,
+    GITHUB_REPOSITORY: 'SocketDev/consumer',
+    GITHUB_OUTPUT: path.join(root, 'outputs'),
+  }
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
+  const changed = '.github/workflows/changed file.yml'
+  const other = '.github/workflows/other.yml'
+  function commit(event: string) {
+    if (event) writeFileSync(path.join(root, changed), `on: ${event}\n`)
+    git('add', '.github')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture')
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q')
+  mkdirSync(path.join(root, '.github/workflows'), { recursive: true })
+  writeFileSync(path.join(root, other), 'on: push\n')
+  const base = commit(before)
+  if (scenario === 'all files changed') writeFileSync(path.join(root, other), 'on: pull_request\n')
+  if (!after) git('rm', changed)
+  if (scenario === 'shared input') writeFileSync(path.join(root, '.github/workflows/actions.lock'), '{}')
+  commit(after)
+  execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Select scanners').run], {
+    cwd: root, env: { ...env, BASE_SHA: base },
+  })
+  const plan = readFileSync(env.GITHUB_OUTPUT, 'utf8')
+  expect(plan).toContain('online=true')
+  writeFileSync(path.join(root, 'jactionlint'), `#!/bin/bash
+echo "$*" >> "$RUNNER_TEMP/calls"
+if [[ "$*" == *--online=strict* ]]; then exit 3; fi
+`, { mode: 0o755 })
+  const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
+    cwd: root,
+    env: { ...env, ONLINE: 'true', LOOKUP_BASE: plan.match(/^lookup_base=(.*)$/m)?.[1] },
+  })
+  expect(result.status).toBeGreaterThan(0)
+  const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n')
+  expect(calls).toHaveLength(partial ? 2 : 1)
+  expect(calls[0]).toContain(other)
+  expect(calls.at(-1)).toContain('--online=strict')
+  if (partial) {
+    expect(calls[0]).toContain('--no-online')
+    expect(calls[0]).toContain(changed)
+    expect(calls[1]).toContain(changed)
+    expect(calls[1]).not.toContain(other)
+  }
 })
 
 test('policy skips GitHub lookups unless the plan asks for them', async () => {
@@ -420,4 +493,14 @@ test.each(['', 'false', 'true'])('only fetches SkillSpector for an explicit scan
     cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, SKILLSPECTOR_SCAN: scan },
   })
   expect(args.trim()).toBe(scan === 'true' ? 'skillspector' : '')
+})
+
+test('the workflow job alone shares online action lookups', () => {
+  for (const name of ['Restore linter wheels', 'Save verified downloads']) {
+    expect(workflowStep(name).env).toMatchObject({
+      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+      ONLINE: '${{ steps.plan.outputs.online }}',
+    })
+  }
+  expect(workflowStep('Save verified skill wheels').env).toEqual({ SKILLSPECTOR: 'true' })
 })

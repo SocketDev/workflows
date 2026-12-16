@@ -252,14 +252,20 @@ def main():
     if os.getenv("SKILLSPECTOR") == "true":
         entries.append(("skill-wheels-hit", wheels, ("skill-wheels", ["skillspector"])))
 
-    def missing():
-        return [(handler, args) for marker, handler, args in entries
+    online = "jactionlint" in linters and os.getenv("ONLINE") == "true"
+    downloads = entries.copy()
+    if online and audit.available() and (audit.reader if mode == "restore" else audit.push):
+        from action_manifests import manifests
+        entries.append(("manifests-hit", manifests, (audit,)))
+
+    def missing(items):
+        return [(handler, args) for marker, handler, args in items
                 if not (temp / marker).exists()]
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         tasks = []
         if access not in denied[mode]:
-            tasks = [pool.submit(handler, mode, temp, *args) for handler, args in missing()]
+            tasks = [pool.submit(handler, mode, temp, *args) for handler, args in missing(entries)]
         for task in tasks:
             try:
                 task.result()
@@ -269,7 +275,7 @@ def main():
 
     output = os.getenv("GITHUB_OUTPUT")
     if mode == "restore" and output and access not in denied["save"]:
-        if missing():
+        if missing(downloads) or (online and audit.push):
             with open(output, "a") as stream:
                 print("save=true", file=stream)
 

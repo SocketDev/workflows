@@ -130,6 +130,7 @@ async function runner(
       '${{ steps.plan.outputs.online }}': outputs.online ?? '',
       '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}':
         baseSha ?? '',
+      '${{ steps.plan.outputs.lookup_base }}': outputs.lookup_base ?? '',
       '${{ github.token }}': 'fixture',
       '${{ job.workflow_sha }}': workflowSha,
       '${{ env.WORKFLOW_TOOLS }}': env.WORKFLOW_TOOLS,
