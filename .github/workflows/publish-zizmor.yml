@@ -1,0 +1,46 @@
+name: Publish zizmor archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/publish-zizmor.yml
+      - scripts/archive-pin.sh
+      - scripts/publish-archive.sh
+      - scripts/zizmor/**
+      - security-tools/zizmor-archive.json
+concurrency:
+  group: publish-zizmor-${{ github.ref }}
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  publish:
+    name: Package and publish zizmor
+    if: ${{ github.repository == 'SocketDev/workflows' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      packages: write # Publish the checked archive to GHCR.
+    steps:
+      - name: Fetch the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+      - name: Check for the bulk advisory build
+        id: bulk_pin
+        run: bash scripts/zizmor/select.sh
+      - name: Build the pinned zizmor commit
+        if: ${{ steps.bulk_pin.outputs.sha }}
+        run: bash scripts/zizmor/package.sh
+      - name: Publish to GHCR
+        if: ${{ steps.bulk_pin.outputs.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-archive.sh zizmor

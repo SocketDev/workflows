@@ -79,6 +79,7 @@ async function runner(
   const pin = 'tool==1 --hash=x # https://example.org/wheel.whl\n'
   const toolFiles = [
     'approved-workflows/claude-comment.yml',
+    'scripts/workflows/audit/zizmor/scan.sh',
     'scripts/paths/repo.mts',
     'scripts/project-claude-files.mts',
     'scripts/reviewed-triggers.mts',
@@ -124,7 +125,7 @@ async function runner(
   function run(name: string) {
     const step = workflowStep(name)
     const context: Record<string, string> = {
-      '${{ steps.plan.outputs.linters }}': outputs.linters,
+      "${{ steps.bulk.outputs.ready && 'jactionlint' || steps.plan.outputs.linters }}": outputs.linters,
       '${{ steps.plan.outputs.online }}': outputs.online ?? '',
       '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}':
         baseSha ?? '',
@@ -244,6 +245,7 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     '--min-severity',
     'medium',
     '--',
+    workflow,
     approved,
   ])
   expect(args('npm')[0]).toBe(tools)

@@ -136,9 +136,10 @@ checks both hashes before it uploads the archive to GitHub Container Registry (G
 - Both npm installs require exact registry files and SHA-512 hashes.
 - CI checks cached wheel names and SHA-256 before running linters.
   If needed, pip installs the locked dependencies.
-- Grant repos read access to the private SkillSpector package under
+- Grant repos read access to the SkillSpector and zizmor packages under
   **Manage Actions access** in GHCR. If the archive is missing or GHCR is
-  unavailable, CI uses the locked wheels. A bad hash stops the job.
+  unavailable, CI uses the locked wheels. A bad GHCR hash stops the job.
+  The next zizmor lock change switches CI back to the PyPI release.
 
 ## Inspect an upstream action
 

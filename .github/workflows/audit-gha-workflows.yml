@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-  packages: read # Pull the SkillSpector archive from GHCR.
+  packages: read # Pull scanner archives from GHCR.
 jobs:
   zizmor:
     name: Audit GitHub Actions
@@ -169,7 +169,27 @@ jobs:
                   '--', target.relative_to(root),
               ], check=True, stdout=subprocess.DEVNULL)
           PYTHON
+      - name: Check for the bulk advisory build
+        id: bulk_pin
+        if: ${{ steps.plan.outputs.zizmor }}
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        run: bash scripts/zizmor/select.sh
       # actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the pinned zizmor archive
+        id: bulk_download
+        if: ${{ steps.bulk_pin.outputs.sha }}
+        uses: $/.github/actions/cache-downloads
+        with:
+          mode: restore
+        env:
+          ZIZMOR_SHA256: ${{ steps.bulk_pin.outputs.sha }}
+      - name: Use bulk advisory lookups
+        id: bulk
+        if: ${{ steps.bulk_pin.outputs.sha }}
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/restore-archive.sh zizmor
       - name: Restore linter wheels
         id: linter_downloads
         if: ${{ steps.plan.outputs.linters }}
@@ -177,12 +197,13 @@ jobs:
         with:
           mode: restore
         env:
+          ZIZMOR_READY: ${{ steps.bulk.outputs.ready }}
           LINTERS: ${{ steps.plan.outputs.linters }}
       - name: Install workflow scanners
         if: ${{ steps.plan.outputs.linters }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         env:
-          LINTERS: ${{ steps.plan.outputs.linters }}
+          LINTERS: ${{ steps.bulk.outputs.ready && 'jactionlint' || steps.plan.outputs.linters }}
         run: |
           read -ra tools <<< "$LINTERS"
           bash scripts/install-scanners.sh "${tools[@]}"
@@ -226,7 +247,7 @@ jobs:
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/skillspector/restore.sh
+        run: bash scripts/restore-archive.sh skillspector
       - name: Restore Node and skill downloads
         id: agent_downloads
         if: ${{ env.NODE_ARCHIVE || (steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true') }}
@@ -254,20 +275,7 @@ jobs:
         if: ${{ steps.plan.outputs.zizmor }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
-          node "$WORKFLOW_TOOLS/scripts/reviewed-triggers.mts" "$RUNNER_TEMP/audit-files"
-          status=0
-          xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
-            --gh-token "$GH_TOKEN" --no-config --no-ignores --min-severity medium -- \
-            < "$RUNNER_TEMP/audit-files" || status=$?
-          if [[ -s "$RUNNER_TEMP/audit-files.reviewed" ]]; then
-            printf 'rules:\n  dangerous-triggers:\n    disable: true\n' > "$RUNNER_TEMP/reviewed.yml"
-            xargs -0 -r sh -c '"$@" || exit 255' _ zizmor \
-              --gh-token "$GH_TOKEN" --config "$RUNNER_TEMP/reviewed.yml" --no-ignores \
-              --min-severity medium -- < "$RUNNER_TEMP/audit-files.reviewed" || status=$?
-          fi
-          exit "$status"
+        run: bash "$WORKFLOW_TOOLS/scripts/workflows/audit/zizmor/scan.sh"
       - name: Test scanner pins and maintenance scripts
         if: ${{ github.repository == 'SocketDev/workflows' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
@@ -310,10 +318,14 @@ jobs:
           echo "::error::One or more required scans failed. Review the scanner steps above."
           exit 1
       - name: Save verified downloads
-        if: ${{ steps.linter_downloads.outputs.save == 'true' || steps.agent_downloads.outputs.save == 'true' }}
+        if: >-
+          ${{ steps.bulk_download.outputs.save == 'true' || steps.linter_downloads.outputs.save == 'true' ||
+          steps.agent_downloads.outputs.save == 'true' }}
         uses: $/.github/actions/cache-downloads
         with:
           mode: save
         env:
+          ZIZMOR_SHA256: ${{ steps.bulk_pin.outputs.sha }}
+          ZIZMOR_READY: ${{ steps.bulk.outputs.ready }}
           LINTERS: ${{ steps.plan.outputs.linters }}
           SKILLSPECTOR: ${{ steps.skill_archive.outputs.ready != 'true' && steps.plan.outputs.skillspector }}
