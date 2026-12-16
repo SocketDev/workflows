@@ -66,18 +66,24 @@ Keep secrets and private repo details out of the PR.
   with GitHub. Other repos skip these lookups when a change leaves workflows,
   actions, Dependabot config, and `actions.lock` as they were. If any of
   those files is a symlink, we still check GitHub. Its target can change.
-- **Images.** Pin images by digest to skip registry lookups. Otherwise,
-  jactionlint sends names and tags to Docker Hub (`auth.docker.io` and
-  `registry-1.docker.io`) or `ghcr.io`. Only GHCR can get the job token,
-  and only if a public request fails.
+- **Images.** Pin images by digest to skip registry lookups. A Docker action
+  can also name its next release in the root `action.yml` or `action.yaml`.
+  The audit skips the lookup for `docker://ghcr.io/owner/repo:1.2.3` when
+  the owner and repo match and the tag has three numeric parts.
+  When online, jactionlint sends other image tags and names to Docker Hub
+  (`auth.docker.io` and `registry-1.docker.io`) or `ghcr.io`. Only GHCR can
+  get the job token, and only if a public request fails.
 - **OSV.** SkillSpector uses local lists by default. For wider coverage,
   set the repo or org Actions variable `SOCKET_LIVE_OSV` to `true`. This
   sends package names and versions to `api.osv.dev`. An outage can then
   fail the scan.
 
+Find scanner scripts under [scripts/workflows/audit](scripts/workflows/audit/).
+AgentShield and SkillSpector share the code that checks known alerts.
+
 ## Run tests
 
-Use Git, Bash, jq, Python 3.12, and Node.js with npm. Run from the repo root.
+Use Git, Bash, jq, yq v4, Python 3.12, and Node.js with npm. Run from the repo root.
 See the [versions used in CI](.config/runtimes.json).
 
 ```sh
