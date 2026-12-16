@@ -235,15 +235,19 @@ test.each([
   ['', true],
 ])('scans both zizmor groups with %j as the failing file', async (failed, passes) => {
   const { root } = await temporaryRepo()
-  mkdirSync(path.join(root, 'scripts'))
+  mkdirSync(path.join(root, 'scripts/workflows/audit/zizmor'), { recursive: true })
+  writeFileSync(
+    path.join(root, 'scripts/workflows/audit/zizmor/scan.sh'),
+    readFileSync(path.join(repoRoot, 'scripts/workflows/audit/zizmor/scan.sh')),
+  )
   writeFileSync(
     path.join(root, 'scripts/reviewed-triggers.mts'),
     "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.reviewed', 'reviewed.yml\\0')",
   )
   writeFileSync(path.join(root, 'audit-files'), 'ordinary.yml\0')
   writeFileSync(path.join(root, 'zizmor'), `#!/bin/sh
+echo "$*" >> "$RUNNER_TEMP/seen"
 for arg do file=$arg; done
-echo "$file" >> "$RUNNER_TEMP/seen"
 [ "$file" != "$FAILED_FILE" ]
 `, { mode: 0o755 })
   const result = spawnSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Audit workflow security').run], {
@@ -257,7 +261,10 @@ echo "$file" >> "$RUNNER_TEMP/seen"
     },
   })
   expect(result.status === 0, result.stderr.toString()).toBe(passes)
-  expect(readFileSync(path.join(root, 'seen'), 'utf8')).toBe('ordinary.yml\nreviewed.yml\n')
+  expect(readFileSync(path.join(root, 'seen'), 'utf8').trim().split('\n')).toEqual([
+    '--offline --no-config --no-ignores --min-severity medium -- ordinary.yml',
+    `--gh-token fixture --config ${root}/reviewed.yml --no-ignores --min-severity medium -- ordinary.yml reviewed.yml`,
+  ])
 })
 
 test('checks only links used by workflow scanners', async () => {

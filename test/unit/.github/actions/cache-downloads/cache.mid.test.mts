@@ -89,6 +89,8 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   const wheel = 'zizmor-1.33.1-py3-none-any.whl'
   const nodeBytes = Buffer.from('sample node archive')
   const wheelBytes = Buffer.from('sample wheel')
+  const archive = 'zizmor.tar.gz'
+  const archiveBytes = Buffer.from('sample zizmor archive')
   await fs.mkdir(locks)
   await fs.writeFile(
     path.join(locks, 'zizmor.txt'),
@@ -114,6 +116,7 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
         LINTERS: 'zizmor',
         NODE_ARCHIVE: node,
         NODE_SHA256: sha(nodeBytes),
+        ZIZMOR_SHA256: sha(archiveBytes),
         ACTIONS_RUNTIME_TOKEN: 'fixture',
         ACTIONS_RESULTS_URL: base + '/runner/',
         GITHUB_OUTPUT: path.join(root, 'output'),
@@ -131,13 +134,14 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   await run('restore', cold, 'read')
   expect(await fs.readdir(cold)).toEqual([])
   await fs.writeFile(path.join(cold, node), nodeBytes)
+  await fs.writeFile(path.join(cold, archive), archiveBytes)
   await fs.mkdir(path.join(cold, 'linter-wheels'))
   await fs.writeFile(path.join(cold, 'linter-wheels', wheel), wheelBytes)
   methods.length = 0
   await run('save', cold, 'read')
   expect(methods).toEqual([])
   await run('save', cold, 'write-only')
-  expect(blobs.size).toBe(2)
+  expect(blobs.size).toBe(3)
 
   const warm = path.join(root, 'warm')
   await run('restore', warm)
@@ -146,6 +150,18 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   expect(await fs.readFile(path.join(warm, 'linter-wheels', wheel))).toEqual(
     wheelBytes,
   )
+
+  expect(await fs.readFile(path.join(warm, archive))).toEqual(archiveBytes)
+
+  // An installed bulk build needs no zizmor wheel.
+  const bulk = path.join(root, 'bulk')
+  await run('restore', bulk, 'read', { ZIZMOR_READY: 'true' })
+  expect(await fs.readdir(bulk)).not.toContain('linter-wheels')
+
+  // Once the updater changes the lock, the old archive stays out of the job.
+  const updated = path.join(root, 'updated')
+  await run('restore', updated, 'read', { ZIZMOR_SHA256: '' })
+  expect(await fs.readdir(updated)).not.toContain(archive)
 
   // A later SkillSpector miss must preserve the early linter hit.
   const skillWheel = 'skillspector-1-py3-none-any.whl'
@@ -158,14 +174,16 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   expect((await fs.readdir(staged)).sort()).toEqual([
     'linter-wheels',
     'linter-wheels-hit',
+    'zizmor-hit',
+    archive,
   ])
-  await run('restore', staged, 'write', { LINTERS: '', SKILLSPECTOR: 'true' })
+  await run('restore', staged, 'write', { LINTERS: '', ZIZMOR_SHA256: '', SKILLSPECTOR: 'true' })
   await fs.mkdir(path.join(staged, 'skill-wheels'))
   await fs.writeFile(path.join(staged, 'skill-wheels', skillWheel), wheelBytes)
   methods.length = 0
   await run('save', staged, 'write', { SKILLSPECTOR: 'true' })
   expect(methods).toEqual(['CreateCacheEntry', 'FinalizeCacheEntryUpload'])
-  await run('restore', warm, 'read', { LINTERS: '', SKILLSPECTOR: 'true' })
+  await run('restore', warm, 'read', { LINTERS: '', ZIZMOR_SHA256: '', SKILLSPECTOR: 'true' })
   expect(
     await fs.readFile(path.join(warm, 'skill-wheels', skillWheel)),
   ).toEqual(wheelBytes)
@@ -194,6 +212,7 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   )
   methods.length = 0
   await fs.writeFile(path.join(cold, 'node-hit'), '')
+  await fs.writeFile(path.join(cold, archive), 'damaged')
   await run('save', cold)
   expect(methods).toEqual([])
 

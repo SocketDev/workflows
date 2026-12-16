@@ -78,23 +78,23 @@ def digest(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def node_archive(mode, temp):
-    checksum = os.environ["NODE_SHA256"]
-    name = os.environ["NODE_ARCHIVE"]
-    if not re.fullmatch(r"node-v26\.\d+\.\d+-linux-x64\.tar\.xz", name):
+def archive_download(mode, temp, tool, name, checksum):
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError("invalid archive checksum")
+    if tool == "node" and not re.fullmatch(r"node-v26\.\d+\.\d+-linux-x64\.tar\.xz", name):
         raise ValueError("invalid Node archive name")
     entry = {"key": name + "-" + checksum, "version": FORMAT}
     archive = temp / name
     if mode == "save":
-        if digest(archive) == checksum:
+        if archive.is_file() and digest(archive) == checksum:
             save(entry, archive)
     else:
         with tempfile.TemporaryDirectory(dir=temp) as work:
             blob = Path(work) / name
             if restore(entry, blob) and digest(blob) == checksum:
                 blob.replace(archive)
-                (temp / "node-hit").touch()
-                print("Restored the verified Node archive.")
+                (temp / (tool + "-hit")).touch()
+                print(f"Restored the verified {tool} archive.")
 
 
 def copy_verified(src, dest, expected):
@@ -167,8 +167,14 @@ def main():
     temp = Path(os.environ["RUNNER_TEMP"])
     entries = []
     if os.getenv("NODE_ARCHIVE"):
-        entries.append(("node-hit", node_archive, ()))
+        entries.append(("node-hit", archive_download, (
+            "node", os.environ["NODE_ARCHIVE"], os.environ["NODE_SHA256"])))
     linters = os.getenv("LINTERS", "").split()
+    if os.getenv("ZIZMOR_SHA256"):
+        entries.append(("zizmor-hit", archive_download, (
+            "zizmor", "zizmor.tar.gz", os.environ["ZIZMOR_SHA256"])))
+    if os.getenv("ZIZMOR_READY") == "true" and "zizmor" in linters:
+        linters.remove("zizmor")
     if linters:
         entries.append(("linter-wheels-hit", wheels, ("linter-wheels", linters)))
     if os.getenv("SKILLSPECTOR") == "true":

@@ -6,6 +6,8 @@ on:
     paths:
       - .config/runtimes.json
       - .github/workflows/publish-skillspector.yml
+      - scripts/archive-pin.sh
+      - scripts/publish-archive.sh
       - scripts/install-python.sh
       - scripts/install-scanners.sh
       - scripts/scanner_wheels.py
@@ -38,26 +40,9 @@ jobs:
             tar -xz --strip-components=1
       - name: Install verified Python
         run: bash scripts/install-python.sh
-      - name: Package and verify the archive
-        run: |
-          bash scripts/skillspector/package.sh
-          pin=security-tools/skillspector-archive.json
-          printf '%s  security-tools/skillspector.txt\n' "$(jq -er .lockSha256 "$pin")" |
-            sha256sum -c -
-          printf '%s  %s/skillspector.tar.zst\n' "$(jq -er .archiveSha256 "$pin")" "$RUNNER_TEMP" |
-            sha256sum -c -
+      - name: Package SkillSpector
+        run: bash scripts/skillspector/package.sh
       - name: Publish to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          package=$(jq -er .package security-tools/skillspector-archive.json)
-          cd "$RUNNER_TEMP"
-          asset=oras_1.4.0_linux_amd64.tar.gz
-          url=https://github.com/oras-project/oras/releases/download/v1.4.0
-          curl -fsSL --retry 3 "$url/$asset" -o "$asset"
-          sha=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
-          printf '%s  %s\n' "$sha" "$asset" | sha256sum -c -
-          tar -xzf "$asset" oras
-          printf '%s' "$GH_TOKEN" | ./oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          ./oras push --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            "ghcr.io/$package:$GITHUB_SHA" skillspector.tar.zst:application/zstd
+        run: bash scripts/publish-archive.sh skillspector
