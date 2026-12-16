@@ -72,20 +72,22 @@ version, rename it, link to it, or call a workflow in another repo.
 
 ## Ask for an exception
 
-Open a PR here. Name the rule and explain how you limit risk.
-Keep secrets and private repo details out of the PR.
+Fix any risk you find. If a tool broke or ran out of time, fix that
+first. An exception cannot fix a failed scan.
 
-- **Triggers.** Owners review exceptions to `dangerous-triggers`.
-  A [one-off exception](scripts/reviewed-triggers.mts) matches one repo, path,
-  and exact file. SocketDev repos can reuse the Claude template above.
-  The exception covers only this rule. The online scan still checks
-  each workflow for checkout token risks.
-- **Known alerts.** CI checks [saved hashes](scripts/audit-baseline.py)
-  for the repo. For AgentShield, each file with alerts and all its alerts
-  must match. For SkillSpector, the whole folder, alerts, and scan coverage
-  must match. A tool error still blocks the PR.
-  [Baseline files](scripts/baselines/) use the SHA-256 hash of `owner/repo`
-  plus `.json`. Repos cannot approve their own exceptions.
+If the code is safe and the same alert keeps coming back, ask us to review it.
+We can save a hash, a short code that only matches what we checked.
+The scan still runs.
+
+1. Open the failed job. Find the tool name and the commit it checked.
+   Keep the log and all details about the code private.
+2. Open a clean copy of this repo. Run `gh repo clone SocketDev/workflows`
+   and then `cd workflows` if you need one.
+3. In Claude Code, type `/reviewing-audits`. In a shell or with another
+   agent, follow the [same steps](.claude/skills/reviewing-audits/SKILL.md).
+4. Ask the workflow owners to review the change. This repo is public.
+   [Use this PR text](.claude/skills/reviewing-audits/references/share.md)
+   to keep the details private.
 
 ## What the audit reads and sends
 

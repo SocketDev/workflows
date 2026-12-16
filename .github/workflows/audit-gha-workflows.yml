@@ -137,9 +137,11 @@ jobs:
           fi
           git -C "$tools" fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git -C "$tools" checkout --quiet --detach "$WORKFLOW_SHA"
+          guide="https://github.com/SocketDev/workflows/blob/$WORKFLOW_SHA/README.md"
           {
             echo "WORKFLOW_TOOLS=$tools"
-            echo "AUDIT_GUIDE=https://github.com/SocketDev/workflows/blob/$WORKFLOW_SHA/README.md#fix-a-failed-check"
+            echo "AUDIT_GUIDE=$guide#fix-a-failed-check"
+            echo "AUDIT_REVIEW=If the code is safe, check the alert in private. To ask for review, open a PR in SocketDev/workflows. Keep private details out. Follow these steps or use /reviewing-audits in that repo. $guide#ask-for-an-exception"
           } >> "$GITHUB_ENV"
       - name: Install verified Python
         if: >-
@@ -336,7 +338,7 @@ jobs:
             if [[ -n "$ONLINE_REASON" ]]; then echo "::error::zizmor online scan: $ONLINE_REASON"; fi
           fi
           if [[ "$CLAUDE" == failure ]]; then
-            echo "::error::AgentShield failed. Open 'Scan Claude configuration'. Check the hooks, settings, and any rules from AGENTS.md. A local scan may differ from CI. Keep the report private."
+            echo "::error::AgentShield failed. Open 'Scan Claude configuration'. Check the hooks, settings, and any rules from AGENTS.md. A local scan may differ from CI. Keep the report private. $AUDIT_REVIEW"
           fi
           echo "See $AUDIT_GUIDE for help."
           exit 1

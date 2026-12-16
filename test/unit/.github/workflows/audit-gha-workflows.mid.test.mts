@@ -380,6 +380,8 @@ const suggested = {
   fixes: [...finding.fixes, { title: 'use an environment variable', disposition: 'safe' }],
 }
 
+const auditReview = 'Request a review in SocketDev/workflows'
+
 async function runZizmorReport(phase: 'offline' | 'online', code: number, report: string) {
   const { root } = await temporaryRepo()
   const output = path.join(root, 'output')
@@ -403,7 +405,7 @@ echo '[]'
       RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot, GITHUB_OUTPUT: output,
       GITHUB_REPOSITORY: 'SocketDev/example', GH_TOKEN: 'fixture',
       FAIL_PASS: phase === 'offline' ? '--offline' : '--gh-token',
-      CODE: String(code), REPORT: report,
+      CODE: String(code), REPORT: report, AUDIT_REVIEW: auditReview,
     },
   })
   expect(result.status, result.stderr).toBe(1)
@@ -426,8 +428,10 @@ test.each([
   expect(summary).not.toContain('disable Git login')
   if (reason.includes('template-injection')) expect(summary).toContain('use an environment variable')
   if (reason.includes('dangerous-triggers')) {
-    expect(summary).toContain('ask for a trigger review')
+    expect(summary).toContain(auditReview)
     expect(summary).toContain('Keep PR code out')
+  } else {
+    expect(summary).not.toContain(auditReview)
   }
   if (code === 13) {
     expect(summary).toContain('If later Git steps do not need the token')
@@ -467,7 +471,7 @@ test('names failed scans and keeps both zizmor results in the last step', () => 
   const result = spawnSync('bash', ['-ec', step.run], {
     encoding: 'utf8',
     env: {
-      AUDIT_GUIDE: auditGuide,
+      AUDIT_GUIDE: auditGuide, AUDIT_REVIEW: auditReview,
       SYNTAX: 'failure', POLICY: 'success', SECURITY: 'failure', CLAUDE: 'failure',
       OFFLINE_REASON: 'build.yml:4 [dangerous-triggers]', ONLINE_REASON: 'Scanner stopped with exit code 1',
     },
@@ -479,6 +483,9 @@ test('names failed scans and keeps both zizmor results in the last step', () => 
   expect(result.stdout).toContain('Scan Claude configuration')
   expect(result.stdout).toContain('A local scan may differ from CI')
   expect(result.stdout).toContain('Keep the report private')
+  expect(result.stdout.split('\n').filter(line => line.includes(auditReview))).toEqual([
+    expect.stringMatching(/^::error::AgentShield/),
+  ])
   expect(result.stdout).toContain('Audit workflow security')
   expect(result.stdout).toContain('zizmor offline scan: build.yml:4 [dangerous-triggers]')
   expect(result.stdout).toContain('zizmor online scan: Scanner stopped with exit code 1')
@@ -611,6 +618,7 @@ test.each([
 
 test.each([
   [124, 'SkillSpector exceeded the 15-minute scan limit.'],
+  [2, 'Fix the first scan error'],
   [1, 'Check the flagged skill folder'],
   [0, ''],
 ] as const)('shows the guide only for a failed skill scan (exit %i)', async (code, hint) => {
@@ -621,13 +629,15 @@ test.each([
     cwd: root, encoding: 'utf8',
     env: {
       PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root,
-      WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide,
+      WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide, AUDIT_REVIEW: auditReview,
     },
   })
   expect(result.status).toBe(code)
   expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
   expect(result.stdout.includes(auditGuide)).toBe(code !== 0)
-  if (code) expect(result.stdout).toContain(hint)
+  const error = result.stdout.split('\n').find(line => line.startsWith('::error::')) ?? ''
+  expect(error.includes(auditReview)).toBe(code === 1)
+  if (code) expect(error).toContain(hint)
   else expect(result.stdout).not.toContain('::error')
 })
 
