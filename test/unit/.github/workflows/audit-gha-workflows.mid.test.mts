@@ -23,7 +23,7 @@ test.each([
     { zizmor: 'true', linters: 'zizmor jactionlint', online: 'true' },
   ],
   ['.github/workflows/actions.lock', { linters: 'jactionlint', online: 'true' }],
-  ['nested/skill with spaces/SKILL.md', { skillspector: 'true', linters: '' }],
+  ['nested/skill with spaces/SKILL.md', { linters: '' }],
   ['CLAUDE.md', { agentshield: 'true', linters: '' }],
   ['packages/one/.claude/settings.json', { agentshield: 'true', linters: '' }],
   ['plugins/one/hooks/hooks.json', { agentshield: 'true', linters: '' }],
@@ -53,7 +53,6 @@ test.each([
     ['zizmor', 'audit-files'],
     ['linters', 'lint-files'],
     ['agentshield', 'claude-files'],
-    ['skillspector', 'skill-files'],
   ]) {
     const selected = readFileSync(path.join(root, list), 'utf8')
     expect(selected).toBe(
@@ -331,7 +330,7 @@ test('the final gate checks the original outcome of every deferred scan', () => 
   const gate = workflowStep('Require successful scans')
   const checks = [
     'Check workflow syntax', 'Check workflow policy and action references',
-    'Audit workflow security', 'Scan Claude configuration', 'Scan tracked skills',
+    'Audit workflow security', 'Scan Claude configuration',
   ].map(name => {
     const step = workflowStep(name)
     expect(step['continue-on-error']).toBe(true)
@@ -387,4 +386,38 @@ test('the skills deadline reports a failure', async () => {
   expect(result.status).toBe(124)
   expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
   expect(result.stdout).toContain('::error::SkillSpector exceeded the 15-minute scan limit.')
+})
+
+test('only the independent skills job can read audit history', () => {
+  const workflow = parse(readFileSync(path.join(repoRoot, '.github/workflows/audit-gha-workflows.yml'), 'utf8'))
+  const { zizmor, skills } = workflow.jobs
+  expect(workflow.permissions).toEqual({})
+  expect(zizmor.permissions).toEqual({ contents: 'read' })
+  expect(skills.permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read' })
+  expect(skills.needs).toBeUndefined()
+  expect(zizmor.needs).toBeUndefined()
+  expect(workflowStep('Scan tracked skills')['continue-on-error']).toBeFalsy()
+  expect(workflowStep('Fetch missing security tools').run).not.toContain('skillspector')
+  const ids = skills.steps.map((step: { id?: string }) => step.id)
+  expect(ids.indexOf('skills_plan')).toBeGreaterThanOrEqual(0)
+  expect(ids.indexOf('archives')).toBeGreaterThan(ids.indexOf('skills_plan'))
+  for (const name of ['Install SkillSpector', 'Apply the SkillSpector text cache backport', 'Restore skill wheels']) {
+    expect(workflowStep(name).if).toBe("${{ steps.skills_plan.outputs.scan == 'true' && steps.skill_archive.outputs.ready != 'true' }}")
+  }
+  for (const name of ['Restore the pinned SkillSpector archive', 'Scan tracked skills', 'Check out skill inputs']) {
+    expect(workflowStep(name).if).toBe("${{ steps.skills_plan.outputs.scan == 'true' }}")
+  }
+})
+
+test.each(['', 'false', 'true'])('only fetches SkillSpector for an explicit scan (%s)', async scan => {
+  const { root } = await temporaryRepo()
+  mkdirSync(path.join(root, 'scripts'))
+  writeFileSync(path.join(root, 'scripts/restore-archive.sh'), 'echo "$@"')
+  const workflow = parse(readFileSync(path.join(repoRoot, '.github/workflows/audit-gha-workflows.yml'), 'utf8'))
+  const step = workflow.jobs.skills.steps.find((s: { id?: string }) => s.id === 'archives')
+  expect(step.env.SKILLSPECTOR_SCAN).toBe('${{ steps.skills_plan.outputs.scan }}')
+  const args = execFileSync('bash', ['-ec', step.run], {
+    cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, SKILLSPECTOR_SCAN: scan },
+  })
+  expect(args.trim()).toBe(scan === 'true' ? 'skillspector' : '')
 })

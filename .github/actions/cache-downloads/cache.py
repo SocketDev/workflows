@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 from zipfile import ZIP_STORED, ZipFile
 
@@ -34,7 +35,7 @@ def rpc(method, body):
         return json.load(response)
 
 
-def restore(entry, blob):
+def restore(entry, blob, limit=MAX_BYTES):
     reply = rpc("GetCacheEntryDownloadURL", entry)
     if not reply.get("ok"):
         return False
@@ -46,7 +47,7 @@ def restore(entry, blob):
         size = 0
         while chunk := src.read(1024 * 1024):
             size += len(chunk)
-            if size > MAX_BYTES:
+            if size > limit:
                 raise ValueError("cache entry exceeds size limit")
             dest.write(chunk)
     return True
@@ -71,6 +72,59 @@ def save(entry, blob):
     reply = rpc("FinalizeCacheEntryUpload", {**entry, "size_bytes": str(size)})
     if not reply.get("ok"):
         raise ValueError("cache upload was not finalized")
+
+
+class AuditCache:
+    """Only default-branch pushes can supply trusted audit data."""
+
+    def __init__(self):
+        self.repo = os.getenv("GITHUB_REPOSITORY_ID", "")
+        self.access = os.getenv("ACTIONS_CACHE_MODE", "").strip().lower()
+        branch = os.getenv("DEFAULT_BRANCH", "")
+        self.ref = "refs/heads/" + branch
+        event = os.getenv("GITHUB_EVENT_NAME")
+        self.push = bool(branch and event == "push" and os.getenv("GITHUB_REF") == self.ref)
+        self.reader = (branch and event in {"pull_request", "merge_group"}
+                       and os.getenv("AUDIT_BASE_REF", "").removeprefix("refs/heads/") == branch)
+
+    def available(self):
+        return ((self.push or self.reader) and self.repo.isdecimal() and self.access != "none"
+                and all(os.getenv(k) for k in ("ACTIONS_RESULTS_URL", "ACTIONS_RUNTIME_TOKEN")))
+
+    def trusted_version(self, key):
+        # A PR can shadow a default-branch key. Get the expected content hash
+        # from GitHub's ref-specific listing before accepting any cached bytes.
+        repo = os.environ["GITHUB_REPOSITORY"]
+        query = urlencode({"ref": self.ref, "key": key})
+        result = subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/caches?{query}"],
+            stderr=subprocess.DEVNULL, timeout=8,
+        )
+        for item in json.loads(result)["actions_caches"]:
+            if (item["ref"] == self.ref and item["key"] == key
+                    and re.fullmatch(r"[0-9a-f]{64}", item["version"])):
+                return item["version"]
+        return None
+
+    def transfer(self, name, limit, data=None):
+        if not self.available():
+            return None
+        identity = f"socket-audit-v2:{self.repo}:{name}".encode()
+        key = hashlib.sha256(identity).hexdigest()
+        try:
+            with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as work:
+                blob = Path(work) / "record"
+                if data is None and self.access != "write-only":
+                    version = self.trusted_version(key)
+                    if version and restore({"key": key, "version": version}, blob, limit):
+                        if digest(blob) == version:
+                            return blob.read_bytes()
+                elif self.push and self.access != "read" and data is not None and len(data) <= limit:
+                    blob.write_bytes(data)
+                    save({"key": key, "version": hashlib.sha256(data).hexdigest()}, blob)
+        except Exception as error:
+            print(f"Audit cache unavailable ({type(error).__name__}).")
+        return None
 
 
 def digest(file):
@@ -154,7 +208,22 @@ def wheels(mode, temp, group, tools):
 
 
 def main():
+    audit = AuditCache()
     mode = os.environ["INPUT_MODE"]
+    if mode == "select-skills":
+        import runpy
+        tools = Path(os.environ["WORKFLOW_TOOLS"])
+        os.chdir(Path(os.environ["GITHUB_WORKSPACE"]) / "target")
+        selector = runpy.run_path(str(tools / "scripts/skillspector/select-skills.py"))
+        selector["main"](Path(os.environ["RUNNER_TEMP"]) / "skill-files", audit)
+        return
+    if mode == "save-coverage":
+        proof = os.environ["SKILL_RECEIPT"]
+        if re.fullmatch(r"[0-9a-f]{64}-[0-9a-f]{40}", proof):
+            commit = os.getenv("GITHUB_SHA", "")
+            if re.fullmatch(r"[0-9a-f]{40}", commit):
+                audit.transfer(f"skill:{commit}:{proof}", 1, b"1")
+        return
     if mode not in {"restore", "save"}:
         raise ValueError("expected restore or save")
     if not all(os.getenv(k) for k in ("ACTIONS_RESULTS_URL",
@@ -162,7 +231,7 @@ def main():
         print("GitHub cache is unavailable. Using upstream downloads.")
         return
     # Match the cache operations allowed by the runner for this job.
-    access = os.environ.get("ACTIONS_CACHE_MODE", "").strip().lower()
+    access = audit.access
     denied = {"save": {"none", "read"}, "restore": {"none", "write-only"}}
     temp = Path(os.environ["RUNNER_TEMP"])
     entries = []
