@@ -32,6 +32,7 @@ jobs:
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           git init --quiet target
           cd target
@@ -41,20 +42,33 @@ jobs:
           git sparse-checkout set --no-cone --stdin </dev/null
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          fetch() {
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              git fetch --no-tags --depth=1 origin "$1"
+          }
+          fetch "$GITHUB_SHA"
           git checkout --quiet --detach "$GITHUB_SHA"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && -n "${BASE_SHA//0/}" ]]; then
+            # A ref makes the fetch skip objects the event commit already has.
+            git update-ref refs/audit/head HEAD
+            fetch "$BASE_SHA" || echo 'Could not fetch the base commit.'
+            git update-ref -d refs/audit/head
+          fi
       - name: Select scanners
         id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           linters=()
           lint_files="$RUNNER_TEMP/lint-files"
-          git ls-files -z -- ':(glob)**/action.yml' ':(glob)**/action.yaml' \
-            ':(glob).github/workflows/*.yml' \
-            ':(glob).github/workflows/*.yaml' \
-            '.github/dependabot.yml' '.github/dependabot.yaml' > "$lint_files"
+          audit_paths=(
+            ':(glob)**/action.yml' ':(glob)**/action.yaml'
+            ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml'
+            '.github/dependabot.yml' '.github/dependabot.yaml'
+          )
+          git ls-files -z -- "${audit_paths[@]}" > "$lint_files"
           cp "$lint_files" "$RUNNER_TEMP/audit-files"
           if [[ -s "$lint_files" ]]; then
             linters+=(zizmor)
@@ -63,6 +77,16 @@ jobs:
           git ls-files -z -- .github/workflows/actions.lock >> "$lint_files"
           if [[ -s "$lint_files" ]]; then
             linters+=(jactionlint)
+            audit_paths+=(.github/workflows/actions.lock)
+            # Git compares the link itself, so a changed target can look unchanged.
+            if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ||
+                  ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+               ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null ||
+               ! git diff --quiet --no-renames "$BASE_SHA" HEAD -- "${audit_paths[@]}" ||
+               ! modes=$(git ls-files --format='%(objectmode)' -- "${audit_paths[@]}") ||
+               [[ "$modes" == *120000* ]]; then
+              echo 'online=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           git ls-files -z -- SKILL.md '*/SKILL.md' > "$RUNNER_TEMP/skill-files"
           if [[ -s "$RUNNER_TEMP/skill-files" ]]; then
@@ -180,6 +204,7 @@ jobs:
         if: ${{ steps.plan.outputs.linters }}
         env:
           GH_TOKEN: ${{ github.token }}
+          ONLINE: ${{ steps.plan.outputs.online }}
         run: |
           export PATH="$RUNNER_TEMP/linters/bin:$PATH"
           printf '{}\n' > "$RUNNER_TEMP/jactionlint.yaml"
@@ -188,6 +213,12 @@ jobs:
           flags=(--min-severity=error)
           if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ]]; then
             flags=(--strict-exit)
+          fi
+          if [[ "$ONLINE" == true ]]; then
+            flags+=(--online=strict --online-token-env=GH_TOKEN)
+          else
+            echo 'Workflow inputs are unchanged. Skipping GitHub lookups.'
+            flags+=(--no-online)
           fi
           timeout --kill-after=5s 2m xargs -0 sh -c '
             "$@" && exit 0
@@ -199,8 +230,7 @@ jobs:
             exit 255
           ' _ jactionlint \
             --config-file "$RUNNER_TEMP/jactionlint.yaml" --no-ignores \
-            --profile=default --online=strict --online-token-env=GH_TOKEN \
-            --shellcheck= "${flags[@]}" -- < "$RUNNER_TEMP/lint-files"
+            --profile=default --shellcheck= "${flags[@]}" -- < "$RUNNER_TEMP/lint-files"
       # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       - name: Read the pinned Node.js release
         if: >-
