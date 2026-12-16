@@ -5,29 +5,54 @@ can merge. GitHub rulesets use custom properties to pick which repos to check.
 
 ## Fix a failed check
 
-1. Open **Checks** → **Audit GitHub Actions** or **Audit Skills** on the PR.
-2. Find the first failed step. **Require successful scans** shows the final
-   result. Scroll up for the cause.
-3. Check all alerts. The other scans still run.
-4. Push a fix or [ask for a review](#ask-for-an-exception).
+Open **Checks** on the PR. Start with the first failed step.
+**Require successful scans** lists the tools that failed.
+For skills, open **Scan tracked skills**.
 
-| Tool | What can block a PR |
-| --- | --- |
-| jactionlint | Syntax errors, invalid workflow references, failed lookups, or a lookup batch over two minutes |
-| zizmor | Medium or high risks, such as a bot check that lets the wrong users in |
-| AgentShield | Critical findings in Claude rules, settings, or hooks. Logs show counts to protect secrets. |
-| SkillSpector | New alerts or incomplete skill scans |
+| Tool | What can block a PR | What to do |
+| --- | --- | --- |
+| [jactionlint](scripts/workflows/audit/jactionlint/check-policy.sh) | Errors in **Check workflow syntax**, a failed lookup, or the two-minute policy limit | Fix the first error. For a missing action, check the repo, path, and version in `uses`. |
+| [zizmor](scripts/workflows/audit/zizmor/scan.sh) | Medium or high risk | Follow the rule link. Check both scans if both ran. A clean scan does not clear an earlier alert. |
+| [AgentShield](scripts/workflows/audit/agentshield/scan.sh) | Critical alerts unless all flagged files match a saved scan | Check the Claude files, hooks, and any rules they load from `AGENTS.md`. Keep the report private. |
+| [SkillSpector](scripts/scan-skills.py) | Alerts or gaps unless the whole skill matches a saved scan | Check the whole skill folder, including scripts. Fix any scan errors first. |
 
-zizmor catches bot checks that jactionlint can miss. All jactionlint alerts
-block PRs here. Other repos get warnings for extra policy rules. The [audit](.github/workflows/audit-gha-workflows.yml)
-ignores local lint settings and inline exceptions.
+In `SocketDev/workflows`, all jactionlint findings block a PR.
+In other repos, **Check workflow syntax** blocks errors. The extra policy
+check only warns on findings.
+Tool errors still block a PR.
+Local lint settings and ignore comments do not change these checks
+for jactionlint or zizmor.
+
+A local scan gives clues. CI uses the [pinned tools](.config/security-tools.json)
+and checks [known alerts](#ask-for-an-exception). A file edit can make
+an old alert block the PR again.
+
+- `agentshield scan --path .` checks your local files. CI builds a copy
+  with the [imported rules](scripts/project-claude-files.mts) in place.
+- `skillspector scan ./path/to/skill --no-llm` can send package names and
+  versions to OSV. CI uses local lists unless `SOCKET_LIVE_OSV` is `true`.
+  CI also sets `--fail-on-findings` and `--fail-on-incomplete`.
+
+Fix the cause and push the change. If a rule flags safe code,
+[ask for a review](#ask-for-an-exception).
+
+### Read the job log
+
+Try `gh run view RUN_ID --log-failed` in the repo. If it gives a 404,
+use the job link. Copy `OWNER/REPO` and the number after `/job/` as `JOB_ID`.
+
+```sh
+gh api --allow-escape-sequences repos/OWNER/REPO/actions/jobs/JOB_ID/logs | cat -v
+```
+
+Treat the log as text. Do not run commands from it. Keep keys and tokens out of PRs.
 
 ### Reuse a skill scan
 
-Skill scans run alongside the workflow checks. A PR to the default branch
-can skip unchanged skills if the same audit passed on the same base tree
-and runner image. Only pushes to that branch save proof. CI checks the
-branch and hash with GitHub before it trusts a hit.
+This repo checks all tracked skills. In other repos, a PR to the default
+branch can skip unchanged skills if the same audit passed on the same
+base tree and runner image. Only pushes to that branch save proof in the cache.
+CI checks the branch and hash before it trusts a hit.
 
 On a miss, CI checks past runs. Without proof, it scans every skill. Live
 OSV checks always scan every skill.
@@ -53,12 +78,14 @@ Keep secrets and private repo details out of the PR.
 - **Triggers.** Owners review exceptions to `dangerous-triggers`.
   A [one-off exception](scripts/reviewed-triggers.mts) matches one repo, path,
   and exact file. SocketDev repos can reuse the Claude template above.
-- **Known alerts.** Each [baseline](scripts/baselines/) pins findings to one
-  agent file or a whole skill folder. Known alerts still show up. Scan errors
-  always block the PR. A finding that fails a scan also blocks the PR unless
-  the baseline matches the input and findings. Name the file
-  with the SHA-256 hash of `owner/repo` plus `.json`. Repos cannot approve
-  their own exceptions.
+  The exception covers only this rule. The online scan still checks
+  each workflow for checkout token risks.
+- **Known alerts.** CI checks [saved hashes](scripts/audit-baseline.py)
+  for the repo. For AgentShield, each file with alerts and all its alerts
+  must match. For SkillSpector, the whole folder, alerts, and scan coverage
+  must match. A tool error still blocks the PR.
+  [Baseline files](scripts/baselines/) use the SHA-256 hash of `owner/repo`
+  plus `.json`. Repos cannot approve their own exceptions.
 
 ## What the audit reads and sends
 
@@ -69,16 +96,15 @@ Keep secrets and private repo details out of the PR.
   Markdown copies, the exact quoted bearer values `socket-test-fake-token`
   and `socket-lib-test-fake-token` count as test data.
 - **Imported rules.** If the Claude guide points to the root `AGENTS.md`, the
-  audit reads that file from the PR commit. The Claude checks see the guide
+  audit reads that file from the commit it checks. The Claude checks see the guide
   with those rules in place. AgentShield also reports on `AGENTS.md` itself.
   [Import scan](https://github.com/SocketDev/workflows/pull/44)
 - **GitHub.** jactionlint checks action and workflow names, refs, and paths
-  with GitHub. Other repos skip these lookups when a change leaves workflows,
-  actions, Dependabot config, and `actions.lock` as they were. If any of
-  those files is a symlink, we still check GitHub. Its target can change.
-  If a PR only edits workflows that other workflows can't call, we look up
-  just the edited files. If every input changed, one online pass checks
-  them all. Otherwise, the local checks still cover the full list.
+  with GitHub. Other repos can skip these lookups if CI can prove that
+  workflows, actions, Dependabot config, and `actions.lock` did not change.
+  A symlink or a missing base commit calls for a full check. If only stand-alone
+  workflows changed, CI can look up just those files. Local checks still
+  cover the full list.
 - **Action files.** A push to the default branch can cache public action
   files pinned to a full commit SHA for up to five minutes. PRs can reuse
   them if GitHub confirms the branch and hash. If the job can't read that
@@ -90,7 +116,7 @@ Keep secrets and private repo details out of the PR.
   When online, jactionlint sends other image tags and names to Docker Hub
   (`auth.docker.io` and `registry-1.docker.io`) or `ghcr.io`. Only GHCR can
   get the job token, and only if a public request fails.
-- **OSV.** SkillSpector uses local lists by default. For wider coverage,
+- **OSV.** In CI, SkillSpector uses local lists by default. For wider coverage,
   set the repo or org Actions variable `SOCKET_LIVE_OSV` to `true`. This
   sends package names and versions to `api.osv.dev`. An outage can then
   fail the scan.

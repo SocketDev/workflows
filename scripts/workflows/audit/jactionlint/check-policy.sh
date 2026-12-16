@@ -57,8 +57,8 @@ check_policy() {
     fi
     exit 255
   ' _ jactionlint \
-    --config-file "$1" --no-ignores \
-    --profile=default --shellcheck= "${flags[@]}" "${mode[@]}" --
+    --config-file "$1" --no-ignores --show-doc-urls \
+    --profile=default --shellcheck= "${flags[@]}" "${mode[@]}" -- || return 1
 }
 
 release_image() {
