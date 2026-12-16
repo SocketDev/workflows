@@ -78,14 +78,18 @@ jobs:
           if [[ -s "$lint_files" ]]; then
             linters+=(jactionlint)
             audit_paths+=(.github/workflows/actions.lock)
+            changed="$RUNNER_TEMP/changed-lint-files"
             # Git compares the link itself, so a changed target can look unchanged.
             if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ||
                   ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
                ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null ||
-               ! git diff --quiet --no-renames "$BASE_SHA" HEAD -- "${audit_paths[@]}" ||
                ! modes=$(git ls-files --format='%(objectmode)' -- "${audit_paths[@]}") ||
-               [[ "$modes" == *120000* ]]; then
+               [[ "$modes" == *120000* ]] ||
+               ! git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- "${audit_paths[@]}" > "$changed"; then
               echo 'online=true' >> "$GITHUB_OUTPUT"
+            elif [[ -s "$changed" ]]; then
+              echo 'online=true' >> "$GITHUB_OUTPUT"
+              echo "lookup_base=$BASE_SHA" >> "$GITHUB_OUTPUT"
             fi
           fi
           echo "linters=${linters[*]}" >> "$GITHUB_OUTPUT"
@@ -187,6 +191,10 @@ jobs:
           mode: restore
         env:
           LINTERS: ${{ steps.plan.outputs.linters }}
+          ONLINE: ${{ steps.plan.outputs.online }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          AUDIT_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          GH_TOKEN: ${{ github.token }}
       - name: Fetch missing security tools
         id: archives
         if: ${{ steps.plan.outputs.linters || steps.plan.outputs.agentshield }}
@@ -225,6 +233,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ONLINE: ${{ steps.plan.outputs.online }}
+          LOOKUP_BASE: ${{ steps.plan.outputs.lookup_base }}
         run: timeout --kill-after=5s 2m bash "$WORKFLOW_TOOLS/scripts/workflows/audit/jactionlint/check-policy.sh"
       # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       - name: Read the pinned Node.js release
@@ -303,6 +312,8 @@ jobs:
           ZIZMOR_SHA256: ${{ steps.bulk_pin.outputs.sha }}
           ZIZMOR_READY: ${{ steps.archives.outputs.zizmor }}
           LINTERS: ${{ steps.plan.outputs.linters }}
+          ONLINE: ${{ steps.plan.outputs.online }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
   skills:
     name: Audit Skills

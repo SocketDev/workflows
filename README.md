@@ -76,6 +76,13 @@ Keep secrets and private repo details out of the PR.
   with GitHub. Other repos skip these lookups when a change leaves workflows,
   actions, Dependabot config, and `actions.lock` as they were. If any of
   those files is a symlink, we still check GitHub. Its target can change.
+  If a PR only edits workflows that other workflows can't call, we look up
+  just the edited files. If every input changed, one online pass checks
+  them all. Otherwise, the local checks still cover the full list.
+- **Action files.** A push to the default branch can cache public action
+  files pinned to a full commit SHA for up to five minutes. PRs can reuse
+  them if GitHub confirms the branch and hash. If the job can't read that
+  proof, it fetches the files again. Tags, repo status, and alerts stay live.
 - **Images.** Pin images by digest to skip registry lookups. A Docker action
   can also name its next release in the root `action.yml` or `action.yaml`.
   The audit skips the lookup for `docker://ghcr.io/owner/repo:1.2.3` when

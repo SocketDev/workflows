@@ -82,6 +82,76 @@ async function cacheService() {
   return { base, blobs, methods }
 }
 
+test('only fresh public action manifests pinned by SHA survive a cache round trip', { timeout: 30_000 }, async () => {
+  const { root } = await temporaryRepo()
+  const { base, blobs } = await cacheService()
+  const directory = path.join(root, 'policy-cache/jactionlint')
+  const repo = 'https://api.github.com/repos/example/action'
+  const url = repo + '/contents/sub/action.yml?ref=' + 'a'.repeat(40)
+  const shared = new Date().toISOString()
+  const name = (uri: string, slot = 'shared') =>
+    sha(Buffer.from('api.github.com|' + slot + '\0' + uri)).slice(0, 32) + '.json'
+  const entry = { url, status: 200, shared, fetched: shared, body: 'e30=' }
+  const fixtures = [
+    entry,
+    { ...entry, url: repo + '/tags' },
+    { ...entry, url: repo },
+    { ...entry, url: 'https://api.github.com/advisories' },
+    { ...entry, url: url.replace(/a{40}$/, 'main') },
+    { ...entry, url: url.replace('sub/', ''), status: 404 },
+    { ...entry, url: url.replace('sub/', 'old/'), shared: '2020-01-01T00:00:00Z' },
+    { ...entry, url: url.replace('sub/', 'private/'), shared: undefined },
+  ]
+  await fs.mkdir(directory, { recursive: true })
+  for (const fixture of fixtures) {
+    await fs.writeFile(path.join(directory, name(fixture.url)), JSON.stringify(fixture))
+  }
+  await fs.writeFile(path.join(directory, name(url, 'token:private')), JSON.stringify(entry))
+  await fs.writeFile(path.join(directory, 'bad.json'), '{')
+  await fs.writeFile(path.join(root, 'gh'), '#!/bin/sh\ncat "$RUNNER_TEMP/listing"\n', { mode: 0o755 })
+  async function run(mode: string, extra: Record<string, string> = {}) {
+    // Freeze the cache bucket so a five-minute boundary cannot split the test.
+    const script = path.join(path.dirname(action), 'cache.py')
+    await execute(process.env.AUDIT_PYTHON || 'python3.12', ['-I', '-B', '-S', '-c',
+      'import runpy, sys, time; time.time = lambda: 300; runpy.run_path(sys.argv[1], run_name="__main__")',
+      script,
+    ], {
+      env: {
+        AUDIT_PYTHON: process.env.AUDIT_PYTHON,
+        INPUT_MODE: mode, RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot,
+        ACTIONS_RESULTS_URL: base, ACTIONS_RUNTIME_TOKEN: 'fixture',
+        GITHUB_REPOSITORY_ID: '123', LINTERS: 'jactionlint',
+        PATH: root + path.delimiter + process.env.PATH,
+        GITHUB_REPOSITORY: 'SocketDev/example', ONLINE: 'true',
+        GITHUB_EVENT_NAME: mode === 'save' ? 'push' : 'pull_request',
+        GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main', AUDIT_BASE_REF: 'main',
+        ...extra,
+      },
+    })
+  }
+  await fs.writeFile(path.join(root, 'linter-wheels-hit'), '')
+  await run('save', { GITHUB_EVENT_NAME: 'pull_request' })
+  await run('save', { GITHUB_REF: 'refs/heads/topic' })
+  await run('save', { ONLINE: '' })
+  expect(blobs.size).toBe(0)
+  await run('save')
+  expect(blobs.size).toBe(1)
+  await fs.rename(directory, directory + '-old')
+  const [[key, bytes]] = blobs
+  await fs.writeFile(path.join(root, 'listing'), JSON.stringify({
+    actions_caches: [{ ref: 'refs/heads/main', key, version: sha(bytes) }],
+  }))
+  await run('restore', { AUDIT_BASE_REF: 'topic' })
+  await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  blobs.set(key, Buffer.from('{}'))
+  await run('restore')
+  blobs.set(key, bytes)
+  await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  await run('restore')
+  expect(await fs.readdir(directory)).toEqual([name(url)])
+  expect(JSON.parse(await fs.readFile(path.join(directory, name(url)), 'utf8'))).toEqual(entry)
+})
+
 test('restores downloads only after verifying their hashes', { timeout: 30_000 }, async () => {
   const { root, locks } = await temporaryRepo()
   const { base, blobs, methods } = await cacheService()
