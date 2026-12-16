@@ -219,6 +219,12 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
   expect(env.AUDIT_GUIDE).toBe(
     `https://github.com/SocketDev/workflows/blob/${workflowSha}/README.md#fix-a-failed-check`,
   )
+  expect(env.AUDIT_REVIEW).toContain('open a PR in SocketDev/workflows')
+  expect(env.AUDIT_REVIEW).toContain('Keep private details out')
+  expect(env.AUDIT_REVIEW).toContain('/reviewing-audits')
+  expect(env.AUDIT_REVIEW).toContain(
+    `https://github.com/SocketDev/workflows/blob/${workflowSha}/README.md#ask-for-an-exception`,
+  )
   expect(workflowStep('Locate skill tools').run).toBe(workflowStep('Locate the scanner tools').run)
   expect(git(workspace, 'rev-parse', 'HEAD')).toBe(env.GITHUB_SHA)
   expect(git(tools, 'rev-parse', 'HEAD')).toBe(workflowSha)

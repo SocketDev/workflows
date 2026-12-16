@@ -78,7 +78,7 @@ def local_query(packages, ecosystem, **options):
     return [[] for _ in packages]
 
 
-def scan_skills(manifests):
+def load_scanner():
     from skillspector.nodes.analyzers import static_patterns_supply_chain as supply
 
     if os.environ.get("SOCKET_LIVE_OSV") != "true":
@@ -89,7 +89,26 @@ def scan_skills(manifests):
     commands = distribution("skillspector").entry_points.select(
         group="console_scripts"
     )
-    scan = commands["skillspector"].load()
+    return commands["skillspector"].load()
+
+
+def scan_one(scan, manifest, output=None):
+    directory = os.path.dirname("./" + manifest)
+    sys.argv = [
+        "skillspector", "scan", directory, "--no-llm",
+        "--fail-on-findings", "--fail-on-incomplete",
+    ]
+    if output:
+        sys.argv.extend(["--format", "json", "--output", str(output)])
+    # Console entry points may return a status or raise SystemExit.
+    try:
+        return scan()
+    except SystemExit as exit_status:
+        return exit_status.code
+
+
+def scan_skills(manifests):
+    scan = load_scanner()
     policy = runpy.run_path(str(Path(__file__).with_name("audit-baseline.py")))
     known = policy["baseline"]().get("skillspector")
     failure = None
@@ -103,20 +122,9 @@ def scan_skills(manifests):
             failure = failure or 1
             continue
         print(f"Scanning skill {manifest!r}", file=sys.stderr, flush=True)
-        directory = os.path.dirname("./" + manifest)
-        sys.argv = [
-            "skillspector", "scan", directory, "--no-llm",
-            "--fail-on-findings", "--fail-on-incomplete",
-        ]
         with tempfile.TemporaryDirectory() if known else nullcontext() as temp:
-            if temp:
-                output = Path(temp) / "report.json"
-                sys.argv.extend(["--format", "json", "--output", str(output)])
-            # Console entry points may return a status or raise SystemExit.
-            try:
-                status = scan()
-            except SystemExit as exit_status:
-                status = exit_status.code
+            output = Path(temp) / "report.json" if temp else None
+            status = scan_one(scan, manifest, output)
             if temp and status in (0, 1):
                 try:
                     report = json.loads(output.read_bytes())

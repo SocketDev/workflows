@@ -26,7 +26,8 @@ function guidance({ ident, desc, fixes }: Finding, annotation: string) {
     return 'If later Git steps do not need the token, set persist-credentials: false under with in actions/checkout. If they do, check the pinned version and which files get uploaded.'
   }
   if (ident === 'dangerous-triggers') {
-    return `${annotation}. Use a safer event or ask for a trigger review. Keep PR code out of jobs with secrets or write access.`
+    const review = process.env.AUDIT_REVIEW || 'Ask for a trigger review if you need this event.'
+    return `${annotation}. Use a safer event. Keep PR code out of jobs with secrets or write access. ${review}`
   }
   const fix = fixes?.find(item => item.disposition === 'safe')
   const hint = fix ? `Suggested fix — ${fix.title}.` : 'See the rule guide for a fix.'
