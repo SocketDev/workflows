@@ -301,42 +301,57 @@ for file; do cp "$config" "$file.config"; done
   expect(parse(readFileSync(path.join(root, 'nested/action.yml.config'), 'utf8'))).toEqual({})
 })
 
+const approved = 'claude-comment.yml'
+const ordinary = 'ordinary.yml'
+
 test.each([
-  ['ordinary.yml', false],
-  ['reviewed.yml', false],
-  ['', true],
-])('scans both zizmor groups with %j as the failing file', async (failed, passes) => {
+  { files: [ordinary], fail: '', file: '' },
+  { files: [approved], fail: '', file: '' },
+  { files: [ordinary, approved], fail: '', file: '' },
+  { files: [ordinary, approved], fail: '--offline', file: ordinary },
+  { files: [ordinary, approved], fail: '--gh-token', file: ordinary },
+  { files: [ordinary, approved], fail: '--gh-token', file: approved },
+])('runs zizmor on $files with $fail failing for $file', async ({ files, fail, file }) => {
   const { root } = await temporaryRepo()
-  mkdirSync(path.join(root, 'scripts/workflows/audit/zizmor'), { recursive: true })
-  writeFileSync(
-    path.join(root, 'scripts/workflows/audit/zizmor/scan.sh'),
-    readFileSync(path.join(repoRoot, 'scripts/workflows/audit/zizmor/scan.sh')),
-  )
-  writeFileSync(
-    path.join(root, 'scripts/reviewed-triggers.mts'),
-    "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.reviewed', 'reviewed.yml\\0')",
-  )
-  writeFileSync(path.join(root, 'audit-files'), 'ordinary.yml\0')
+  const read = (name: string) => readFileSync(path.join(root, name), 'utf8')
+  writeFileSync(path.join(root, approved), readFileSync(path.join(repoRoot, 'approved-workflows', approved)))
+  writeFileSync(path.join(root, ordinary), 'name: Build\n')
+  writeFileSync(path.join(root, 'audit-files'), files.join('\0') + '\0')
   writeFileSync(path.join(root, 'zizmor'), `#!/bin/sh
 echo "$*" >> "$RUNNER_TEMP/seen"
-for arg do file=$arg; done
-[ "$file" != "$FAILED_FILE" ]
+if [ "$1" = "$FAIL_PASS" ]; then
+  for arg do
+    if [ "$arg" = "$FAIL_FILE" ]; then exit 1; fi
+  done
+fi
 `, { mode: 0o755 })
   const result = spawnSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Audit workflow security').run], {
     cwd: root,
     env: {
       PATH: root + path.delimiter + process.env.PATH,
       RUNNER_TEMP: root,
-      WORKFLOW_TOOLS: root,
-      FAILED_FILE: failed,
+      WORKFLOW_TOOLS: repoRoot,
+      GITHUB_REPOSITORY: 'SocketDev/example',
+      FAIL_PASS: fail,
+      FAIL_FILE: file,
       GH_TOKEN: 'fixture',
     },
   })
-  expect(result.status === 0, result.stderr.toString()).toBe(passes)
-  expect(readFileSync(path.join(root, 'seen'), 'utf8').trim().split('\n')).toEqual([
-    '--offline --no-config --no-ignores --min-severity medium -- ordinary.yml',
-    `--gh-token fixture --config ${root}/reviewed.yml --no-ignores --min-severity medium -- ordinary.yml reviewed.yml`,
-  ])
+  expect(result.status === 0, result.stderr.toString()).toBe(!fail)
+  const calls = read('seen').trim().split('\n')
+  const flags = '--no-ignores --min-severity medium --'
+  if (!files.includes(approved)) {
+    expect(calls).toEqual([`--gh-token fixture --no-config ${flags} ${ordinary}`])
+    return
+  }
+  expect(parse(read('reviewed.yml')).rules).toEqual({ 'dangerous-triggers': { disable: true } })
+  const online = `--gh-token fixture --config ${root}/reviewed.yml ${flags} ${files.join(' ')}`
+  if (!files.includes(ordinary)) {
+    expect(calls).toEqual([online])
+    return
+  }
+  expect(parse(read('offline.yml')).rules).toEqual({ artipacked: { disable: true } })
+  expect(calls).toEqual([`--offline --config ${root}/offline.yml ${flags} ${ordinary}`, online])
 })
 
 test('checks only links used by workflow scanners', async () => {
