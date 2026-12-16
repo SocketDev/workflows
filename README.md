@@ -95,8 +95,8 @@ The scan still runs.
   files. Links, workflows, and skills need the full tree.
 - **Claude.** Shell and exec hooks in settings and plugin `hooks/hooks.json`
   must use tracked scripts. A missing or linked hook script fails. In JSON and
-  Markdown copies, the exact quoted bearer values `socket-test-fake-token`
-  and `socket-lib-test-fake-token` count as test data.
+  Markdown files, only two [exact test values](scripts/project-claude-files.mts)
+  count as fake bearer tokens.
 - **Imported rules.** If the Claude guide points to the root `AGENTS.md`, the
   audit reads that file from the commit it checks. The Claude checks see the guide
   with those rules in place. AgentShield also reports on `AGENTS.md` itself.

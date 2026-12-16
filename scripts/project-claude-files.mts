@@ -2,8 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-// Wheelhouse used these two literal bearer values in fixtures. Never exempt
-// a whole line or replace a marker embedded in another credential.
+// Match only the two quoted test values. Keep the rest of the line intact.
 export function normalizeFixtureBearers(text: string) {
   return text.replace(/(["'])Bearer socket-(?:lib-)?test-fake-token\1/g, '$1Bearer YOUR_TOKEN_HERE$1')
 }
