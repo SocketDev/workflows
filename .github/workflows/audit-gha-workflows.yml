@@ -125,8 +125,10 @@ jobs:
           # come from the revision of SocketDev/workflows that defined this job.
           tools="$GITHUB_WORKSPACE/tools"
           source=https://github.com/SocketDev/workflows.git
+          # A blobless skill checkout cannot serve missing blobs to another fetch.
           if [[ "$GITHUB_REPOSITORY" == 'SocketDev/workflows' &&
-                "$GITHUB_SHA" == "$WORKFLOW_SHA" ]]; then
+                "$GITHUB_SHA" == "$WORKFLOW_SHA" &&
+                "$(git config --bool --get remote.origin.promisor)" != true ]]; then
             source=$PWD
           fi
           git init --quiet "$tools"

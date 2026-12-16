@@ -102,6 +102,7 @@ async function runner(
       ]),
     ),
     'docs/unused.md': 'tool documentation',
+    'skills/sample/SKILL.md': 'Sample workflow skill',
     'security-tools/jactionlint.txt': pin,
     'security-tools/zizmor.txt': pin,
     'security-tools/skillspector.txt': pin,
@@ -193,6 +194,53 @@ async function runner(
   }
   return { env, git, scan, outputs, baseSha, workflowSha, target: path.join(workspace, 'target') }
 }
+
+test.each([
+  ['blobless checkout at the workflow revision', true, true],
+  ['complete checkout at the workflow revision', false, true],
+  ['complete checkout at a different revision', false, false],
+] as const)('fetches pinned tools with a %s', async (_name, blobless, sameRevision) => {
+  const { env, git, workflowSha } = await runner({ 'README.md': 'Consumer fixture' })
+  const workspace = path.join(env.GITHUB_WORKSPACE, 'self-audit')
+  const target = path.join(workspace, 'target')
+  const tools = path.join(workspace, 'tools')
+  const upstream = 'https://github.com/SocketDev/workflows.git'
+  const repos = path.join(env.RUNNER_TEMP, 'remotes')
+  const eventSha = sameRevision
+    ? workflowSha
+    : git(path.join(repos, 'SocketDev/workflows.git'), 'rev-parse', 'HEAD')
+  mkdirSync(workspace)
+  const stepEnv = {
+    ...env,
+    GITHUB_REPOSITORY: 'SocketDev/workflows',
+    GITHUB_WORKSPACE: workspace,
+    GITHUB_SHA: eventSha,
+    GITHUB_OUTPUT: path.join(workspace, 'output'),
+    WORKFLOW_SHA: workflowSha,
+    GH_TOKEN: 'fixture',
+    BASE_SHA: '',
+  }
+  const fetchStep = blobless ? 'Find tracked skills' : 'Fetch the event commit'
+  execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep(fetchStep).run], {
+    cwd: workspace, env: stepEnv,
+  })
+  if (blobless) {
+    expect(readFileSync(stepEnv.GITHUB_OUTPUT, 'utf8')).toContain('skillspector=true')
+    expect(git(target, 'rev-list', '--objects', '--missing=print', 'HEAD')).toMatch(/^\?/m)
+  }
+  const locateStep = blobless ? 'Locate skill tools' : 'Locate the scanner tools'
+  execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep(locateStep).run], {
+    cwd: target, env: stepEnv,
+  })
+  const source = sameRevision && !blobless ? target : upstream
+  expect(git(tools, 'config', '--get', 'remote.origin.url')).toBe(source)
+  expect(git(tools, 'rev-parse', 'HEAD')).toBe(workflowSha)
+  expect(readFileSync(path.join(tools, 'security-tools/skillspector.txt'), 'utf8')).toContain('tool==1')
+  if (blobless) {
+    expect(existsSync(path.join(target, 'skills/sample/SKILL.md'))).toBe(false)
+    expect(git(target, 'rev-list', '--objects', '--missing=print', 'HEAD')).toMatch(/^\?/m)
+  }
+})
 
 test('scans the consumer commit with the pinned workflow tools', { timeout: 15_000 }, async () => {
   const approved = '.github/workflows/claude-comment.yml'
