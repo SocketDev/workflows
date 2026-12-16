@@ -288,6 +288,9 @@ jobs:
         if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         run: bash scripts/install-scanners.sh skillspector
+      - name: Apply the SkillSpector text cache backport
+        if: ${{ steps.plan.outputs.skillspector }}
+        run: bash "$WORKFLOW_TOOLS/scripts/skillspector/apply-backport.sh"
       - name: Scan tracked skills
         id: skills
         continue-on-error: true
