@@ -81,6 +81,7 @@ async function runner(
   const toolFiles = [
     'approved-workflows/claude-comment.yml',
     'scripts/workflows/audit/zizmor/scan.sh',
+    'scripts/workflows/audit/zizmor/report.mts',
     'scripts/paths/repo.mts',
     'scripts/project-claude-files.mts',
     'scripts/reviewed-triggers.mts',
@@ -154,21 +155,17 @@ async function runner(
   execFileSync('bash', ['-eo', 'pipefail', '-c', workflowStep('Find tracked skills').run], {
     cwd: skillWorkspace, env: { ...env, GH_TOKEN: 'fixture' },
   })
-  Object.assign(
-    outputs,
-    Object.fromEntries(
-      readFileSync(env.GITHUB_OUTPUT, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => line.split('=')),
-    ),
-  )
+  function readAssignments(filename: string) {
+    return Object.fromEntries(readFileSync(filename, 'utf8').trim().split('\n').map(line => {
+      const split = line.indexOf('=')
+      return [line.slice(0, split), line.slice(split + 1)]
+    }))
+  }
+  Object.assign(outputs, readAssignments(env.GITHUB_OUTPUT))
   if (outputs.linters || outputs.agentshield)
     run('Check out scanner inputs')
   run('Locate the scanner tools')
-  env.WORKFLOW_TOOLS = readFileSync(env.GITHUB_ENV, 'utf8')
-    .trim()
-    .slice('WORKFLOW_TOOLS='.length)
+  Object.assign(env, readAssignments(env.GITHUB_ENV))
   file(
     env.WORKFLOW_TOOLS,
     'security-tools/node_modules/.bin/agentshield',
@@ -219,6 +216,10 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
   expect(readFileSync(skill, 'utf8')).toBe('Sample skill')
   expect(git(skillRoot, 'config', '--local', '--list')).not.toMatch(/extraheader|fixture:/i)
   const tools = env.WORKFLOW_TOOLS
+  expect(env.AUDIT_GUIDE).toBe(
+    `https://github.com/SocketDev/workflows/blob/${workflowSha}/README.md#fix-a-failed-check`,
+  )
+  expect(workflowStep('Locate skill tools').run).toBe(workflowStep('Locate the scanner tools').run)
   expect(git(workspace, 'rev-parse', 'HEAD')).toBe(env.GITHUB_SHA)
   expect(git(tools, 'rev-parse', 'HEAD')).toBe(workflowSha)
   for (const dir of [workspace, tools]) {
@@ -259,6 +260,8 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     '--no-ignores',
     '--min-severity',
     'medium',
+    '--format',
+    'json-v1',
     '--',
     workflow,
     approved,

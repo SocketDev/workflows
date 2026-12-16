@@ -137,7 +137,10 @@ jobs:
           fi
           git -C "$tools" fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git -C "$tools" checkout --quiet --detach "$WORKFLOW_SHA"
-          echo "WORKFLOW_TOOLS=$tools" >> "$GITHUB_ENV"
+          {
+            echo "WORKFLOW_TOOLS=$tools"
+            echo "AUDIT_GUIDE=https://github.com/SocketDev/workflows/blob/$WORKFLOW_SHA/README.md#fix-a-failed-check"
+          } >> "$GITHUB_ENV"
       - name: Install verified Python
         if: >-
           ${{ steps.plan.outputs.linters || steps.plan.outputs.agentshield ||
@@ -223,9 +226,9 @@ jobs:
           printf '{}\n' > "$RUNNER_TEMP/jactionlint.yaml"
           # Exit 255 stops xargs before it starts another batch of files.
           xargs -0 sh -c '"$@" || exit 255' _ jactionlint \
-            --config-file "$RUNNER_TEMP/jactionlint.yaml" --no-ignores \
+            --config-file "$RUNNER_TEMP/jactionlint.yaml" --no-ignores --show-doc-urls \
             --profile=correctness --shellcheck= --min-severity=error -- \
-            < "$RUNNER_TEMP/lint-files"
+            < "$RUNNER_TEMP/lint-files" || exit 1
       - name: Check workflow policy and action references
         id: policy
         continue-on-error: true
@@ -234,7 +237,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ONLINE: ${{ steps.plan.outputs.online }}
           LOOKUP_BASE: ${{ steps.plan.outputs.lookup_base }}
-        run: timeout --kill-after=5s 2m bash "$WORKFLOW_TOOLS/scripts/workflows/audit/jactionlint/check-policy.sh"
+        run: |
+          status=0
+          timeout --kill-after=5s 2m bash "$WORKFLOW_TOOLS/scripts/workflows/audit/jactionlint/check-policy.sh" || status=$?
+          if [[ "$status" == 124 ]]; then echo "timed_out=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
       # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       - name: Read the pinned Node.js release
         if: >-
@@ -298,8 +305,39 @@ jobs:
         if: >-
           ${{ steps.syntax.outcome == 'failure' || steps.policy.outcome == 'failure' ||
           steps.security.outcome == 'failure' || steps.claude.outcome == 'failure' }}
+        env:
+          SYNTAX: ${{ steps.syntax.outcome }}
+          POLICY: ${{ steps.policy.outcome }}
+          TIMED_OUT: ${{ steps.policy.outputs.timed_out }}
+          SECURITY: ${{ steps.security.outcome }}
+          OFFLINE_REASON: ${{ steps.security.outputs.offline_reason }}
+          ONLINE_REASON: ${{ steps.security.outputs.online_reason }}
+          CLAUDE: ${{ steps.claude.outcome }}
         run: |
-          echo "::error::One or more required scans failed. Review the scanner steps above."
+          if [[ "$SYNTAX" == failure ]]; then
+            echo "::error::jactionlint failed. Open 'Check workflow syntax' and fix the first error at the file and line shown."
+          fi
+          if [[ "$POLICY" == failure ]]; then
+            if [[ "$TIMED_OUT" == true ]]; then
+              echo "::error::jactionlint hit the two-minute limit. Open 'Check workflow policy and action references'. If the log shows a rate limit, wait for it to reset before you retry."
+            elif [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ]]; then
+              echo "::error::Open 'Check workflow policy and action references'. All jactionlint findings block this repo. Follow the rule link or fix the first tool error."
+            else
+              echo "::error::Open 'Check workflow policy and action references'. Policy findings only warn here. Look for a tool error or a failed lookup. For a missing action, check the repo, path, and version in uses."
+            fi
+          fi
+          if [[ "$SECURITY" == failure ]]; then
+            echo "Open 'Audit workflow security' for the full zizmor log."
+            if [[ -z "$OFFLINE_REASON$ONLINE_REASON" ]]; then
+              echo "::error::zizmor failed before it could report a cause. Check the first error in 'Audit workflow security'."
+            fi
+            if [[ -n "$OFFLINE_REASON" ]]; then echo "::error::zizmor offline scan: $OFFLINE_REASON"; fi
+            if [[ -n "$ONLINE_REASON" ]]; then echo "::error::zizmor online scan: $ONLINE_REASON"; fi
+          fi
+          if [[ "$CLAUDE" == failure ]]; then
+            echo "::error::AgentShield failed. Open 'Scan Claude configuration'. Check the hooks, settings, and any rules from AGENTS.md. A local scan may differ from CI. Keep the report private."
+          fi
+          echo "See $AUDIT_GUIDE for help."
           exit 1
       - name: Save verified downloads
         if: >-

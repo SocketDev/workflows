@@ -246,8 +246,9 @@ test.each([
       ONLINE: 'true',
     },
   })
-  expect(result.status).toBeGreaterThan(0)
+  expect(result.status).toBe(1)
   const seen = readFileSync(path.join(root, 'seen'), 'utf8').split('\n')
+  if (tool === 'jactionlint') expect(seen).toContain('--show-doc-urls')
   if (step === 'Check workflow policy and action references') {
     expect(seen).toEqual(expect.arrayContaining([
       '--profile=default', '--online=strict', '--online-token-env=GH_TOKEN',
@@ -337,9 +338,13 @@ fi
       GH_TOKEN: 'fixture',
     },
   })
-  expect(result.status === 0, result.stderr.toString()).toBe(!fail)
+  expect(result.status, result.stderr.toString()).toBe(fail ? 1 : 0)
+  if (fail) {
+    const phase = fail === '--offline' ? 'offline' : 'online'
+    expect(result.stdout.toString()).toContain(`The ${phase} zizmor scan failed`)
+  }
   const calls = read('seen').trim().split('\n')
-  const flags = '--no-ignores --min-severity medium --'
+  const flags = '--no-ignores --min-severity medium --format json-v1 --'
   if (!files.includes(approved)) {
     expect(calls).toEqual([`--gh-token fixture --no-config ${flags} ${ordinary}`])
     return
@@ -352,6 +357,90 @@ fi
   }
   expect(parse(read('offline.yml')).rules).toEqual({ artipacked: { disable: true } })
   expect(calls).toEqual([`--offline --config ${root}/offline.yml ${flags} ${ordinary}`, online])
+})
+
+const oddFile = 'a,b:%0A\nnext.yml'
+const finding = {
+  ident: 'artipacked',
+  fixes: [{ title: 'disable Git login', disposition: 'unsafe' }],
+  desc: 'Check the token',
+  url: 'https://docs.zizmor.sh/audits/#artipacked',
+  locations: [{
+    symbolic: {
+      kind: 'Primary',
+      key: { Local: { verbatim_path: oddFile } },
+      annotation: 'does not set persist-credentials: false',
+    },
+    concrete: { location: { start_point: { row: 3 } } },
+  }],
+}
+
+const suggested = {
+  ...finding, ident: 'template-injection',
+  fixes: [...finding.fixes, { title: 'use an environment variable', disposition: 'safe' }],
+}
+
+test.each([
+  { code: 14, report: JSON.stringify([suggested]), reason: 'a,b:%250A%0Anext.yml:4 [template-injection]' },
+  { code: 14, report: JSON.stringify([{ ...finding, ident: 'dangerous-triggers' }]), reason: 'a,b:%250A%0Anext.yml:4 [dangerous-triggers]' },
+  { code: 13, report: JSON.stringify([finding]), reason: 'a,b:%250A%0Anext.yml:4 [artipacked]' },
+  { code: 14, report: '[]', reason: 'Could not read the zizmor findings' },
+  { code: 1, report: '', reason: 'Scanner stopped with exit code 1' },
+])('reports zizmor exit $code without losing the failure', async ({ code, report, reason }) => {
+  const { root } = await temporaryRepo()
+  const output = path.join(root, 'output')
+  writeFileSync(path.join(root, 'audit-files'), oddFile + '\0')
+  writeFileSync(path.join(root, 'zizmor'), '#!/bin/sh\nprintf "%s" "$REPORT"\nexit "$CODE"', { mode: 0o755 })
+  const result = spawnSync('bash', ['-ec', workflowStep('Audit workflow security').run], {
+    cwd: root, encoding: 'utf8',
+    env: {
+      PATH: root + path.delimiter + process.env.PATH,
+      RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot, GITHUB_OUTPUT: output,
+      GITHUB_REPOSITORY: 'SocketDev/example', GH_TOKEN: 'fixture',
+      CODE: String(code), REPORT: report,
+    },
+  })
+  expect(result.status).toBe(1)
+  const summary = readFileSync(output, 'utf8').trim()
+  expect(summary).toContain('online_reason=' + reason)
+  expect(summary).not.toContain('\n')
+  expect(summary).not.toContain('disable Git login')
+  if (reason.includes('template-injection')) expect(summary).toContain('use an environment variable')
+  if (reason.includes('dangerous-triggers')) {
+    expect(summary).toContain('ask for a trigger review')
+    expect(summary).toContain('Keep PR code out')
+  }
+  if (code === 13) {
+    expect(summary).toContain('If later Git steps do not need the token')
+    expect(summary).toContain('check the pinned version')
+    expect(result.stdout).toContain('::error file=a%2Cb%3A%250A%0Anext.yml,line=4::')
+    expect(summary).toContain('persist-credentials: false')
+    expect(summary).toContain(finding.url)
+  }
+})
+
+const auditGuide = 'https://github.com/SocketDev/workflows/blob/test/README.md#fix-a-failed-check'
+
+test('names failed scans and keeps both zizmor results in the last step', () => {
+  const step = workflowStep('Require successful scans')
+  const result = spawnSync('bash', ['-ec', step.run], {
+    encoding: 'utf8',
+    env: {
+      AUDIT_GUIDE: auditGuide,
+      SYNTAX: 'failure', POLICY: 'success', SECURITY: 'failure', CLAUDE: 'failure',
+      OFFLINE_REASON: 'build.yml:4 [dangerous-triggers]', ONLINE_REASON: 'Scanner stopped with exit code 1',
+    },
+  })
+  expect(result.status).toBe(1)
+  expect(result.stdout).toContain(auditGuide)
+  expect(result.stdout).toContain('Check workflow syntax')
+  expect(result.stdout).not.toContain('Check workflow policy')
+  expect(result.stdout).toContain('Scan Claude configuration')
+  expect(result.stdout).toContain('A local scan may differ from CI')
+  expect(result.stdout).toContain('Keep the report private')
+  expect(result.stdout).toContain('Audit workflow security')
+  expect(result.stdout).toContain('zizmor offline scan: build.yml:4 [dangerous-triggers]')
+  expect(result.stdout).toContain('zizmor online scan: Scanner stopped with exit code 1')
 })
 
 test('checks only links used by workflow scanners', async () => {
@@ -451,29 +540,54 @@ test('a deadline on the whole online lint batch fails the scan', async () => {
   const { root } = await temporaryRepo()
   writeFileSync(path.join(root, 'timeout'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit 124\n', { mode: 0o755 })
   writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
+  const output = path.join(root, 'output')
   const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
     cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer', ONLINE: 'true', WORKFLOW_TOOLS: repoRoot },
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer', ONLINE: 'true', WORKFLOW_TOOLS: repoRoot, GITHUB_OUTPUT: output },
     encoding: 'utf8',
   })
   expect(result.status).toBe(124)
+  expect(readFileSync(output, 'utf8')).toBe('timed_out=true\n')
   expect(result.stdout.trimEnd().split('\n')).toEqual([
     '--kill-after=5s', '2m', 'bash',
     path.join(repoRoot, 'scripts/workflows/audit/jactionlint/check-policy.sh'),
   ])
 })
 
-test('the skills deadline reports a failure', async () => {
-  const { root } = await temporaryRepo()
-  writeFileSync(path.join(root, 'timeout'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit 124\n', { mode: 0o755 })
-  const result = spawnSync('bash', ['-e', '-c', workflowStep('Scan tracked skills').run], {
-    cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot },
-    encoding: 'utf8',
+test.each([
+  ['SocketDev/workflows', 'true', 'two-minute limit'],
+  ['SocketDev/consumer', 'true', 'two-minute limit'],
+  ['SocketDev/workflows', '', 'All jactionlint findings block this repo'],
+  ['SocketDev/consumer', '', 'Policy findings only warn here'],
+])('explains policy failures in %s (timeout %j)', (repo, timedOut, hint) => {
+  const result = spawnSync('bash', ['-ec', workflowStep('Require successful scans').run], {
+    env: { GITHUB_REPOSITORY: repo, POLICY: 'failure', TIMED_OUT: timedOut }, encoding: 'utf8',
   })
-  expect(result.status).toBe(124)
+  expect(result.status).toBe(1)
+  expect(result.stdout).toContain('Check workflow policy and action references')
+  expect(result.stdout).toContain(hint)
+})
+
+test.each([
+  [124, 'SkillSpector exceeded the 15-minute scan limit.'],
+  [1, 'Check the flagged skill folder'],
+  [0, ''],
+] as const)('shows the guide only for a failed skill scan (exit %i)', async (code, hint) => {
+  const { root } = await temporaryRepo()
+  const step = workflowStep('Scan tracked skills')
+  writeFileSync(path.join(root, 'timeout'), `#!/bin/sh\nprintf "%s\\n" "$@"\nexit ${code}\n`, { mode: 0o755 })
+  const result = spawnSync('bash', ['-e', '-c', step.run], {
+    cwd: root, encoding: 'utf8',
+    env: {
+      PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root,
+      WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide,
+    },
+  })
+  expect(result.status).toBe(code)
   expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
-  expect(result.stdout).toContain('::error::SkillSpector exceeded the 15-minute scan limit.')
+  expect(result.stdout.includes(auditGuide)).toBe(code !== 0)
+  if (code) expect(result.stdout).toContain(hint)
+  else expect(result.stdout).not.toContain('::error')
 })
 
 test('only the independent skills job can read audit history', () => {
