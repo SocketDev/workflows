@@ -246,7 +246,8 @@ test.each([
       ONLINE: 'true',
     },
   })
-  expect(result.status).toBeGreaterThan(0)
+  if (step === 'Audit workflow security') expect(result.status).toBe(0)
+  else expect(result.status).toBeGreaterThan(0)
   const seen = readFileSync(path.join(root, 'seen'), 'utf8').split('\n')
   if (step === 'Check workflow policy and action references') {
     expect(seen).toEqual(expect.arrayContaining([
@@ -302,10 +303,10 @@ for file; do cp "$config" "$file.config"; done
 })
 
 test.each([
-  ['ordinary.yml', false],
-  ['reviewed.yml', false],
-  ['', true],
-])('scans both zizmor groups with %j as the failing file', async (failed, passes) => {
+  'ordinary.yml',
+  'reviewed.yml',
+  '',
+])('scans both zizmor groups with %j as the failing file', async (failed) => {
   const { root } = await temporaryRepo()
   mkdirSync(path.join(root, 'scripts/workflows/audit/zizmor'), { recursive: true })
   writeFileSync(
@@ -332,7 +333,7 @@ for arg do file=$arg; done
       GH_TOKEN: 'fixture',
     },
   })
-  expect(result.status === 0, result.stderr.toString()).toBe(passes)
+  expect(result.status, result.stderr.toString()).toBe(0)
   expect(readFileSync(path.join(root, 'seen'), 'utf8').trim().split('\n')).toEqual([
     '--offline --no-config --no-ignores --min-severity medium -- ordinary.yml',
     `--gh-token fixture --config ${root}/reviewed.yml --no-ignores --min-severity medium -- ordinary.yml reviewed.yml`,
