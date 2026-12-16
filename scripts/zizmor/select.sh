@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The next zizmor wheel update retires the temporary build.
-pin=security-tools/zizmor-archive.json
-lock=$(sha256sum security-tools/zizmor.txt)
-expected=$(jq -er .lockSha256 "$pin")
-[[ "$expected" =~ ^[a-f0-9]{64}$ ]]
-if [[ "${lock%% *}" == "$expected" ]]; then
-  sha=$(jq -er .archiveSha256 "$pin")
-  [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+# shellcheck source=archive-pin.sh
+source "$(dirname "$0")/../archive-pin.sh"
+archive_pin zizmor
+if [[ -z "$url" ]]; then
   echo "sha=$sha" >> "$GITHUB_OUTPUT"
 fi

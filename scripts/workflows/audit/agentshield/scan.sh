@@ -3,7 +3,9 @@ set -eo pipefail
 
 if [[ "$GITHUB_REPOSITORY" != SocketDev/workflows ]]; then
   node scripts/check-npm-lock.mts security-tools
-  npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+  if [[ "$AGENTSHIELD_READY" != true ]]; then
+    npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+  fi
 fi
 # Isolate Claude inputs from unrelated package locks.
 config="$RUNNER_TEMP/claude-config"

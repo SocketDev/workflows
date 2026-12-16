@@ -125,7 +125,7 @@ async function runner(
   function run(name: string) {
     const step = workflowStep(name)
     const context: Record<string, string> = {
-      "${{ steps.bulk.outputs.ready && 'jactionlint' || steps.plan.outputs.linters }}": outputs.linters,
+      "${{ steps.archives.outputs.zizmor && 'jactionlint' || steps.plan.outputs.linters }}": outputs.linters,
       '${{ steps.plan.outputs.online }}': outputs.online ?? '',
       '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}':
         baseSha ?? '',

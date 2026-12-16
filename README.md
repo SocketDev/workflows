@@ -103,8 +103,8 @@ npm test
 
 1. Edit the version in [security-tools.json](.config/security-tools.json).
 2. Run `node scripts/update-security-tools.mts zizmor`. Replace `zizmor`
-   with the tool you changed.
-3. For SkillSpector, [pack the archive](#pack-the-skillspector-archive).
+   with the tool you changed. For AgentShield, use `ecc-agentshield`.
+3. For AgentShield or SkillSpector, [pack the tool](#pack-a-tool).
 4. Run `npm test`. Commit the version file and the new files in
    `security-tools/` together.
 
@@ -117,17 +117,27 @@ resolver using [pinned hashes](.config/uv-requirements.txt). Packages and depend
 be at least seven days old, even for security fixes. All tools must verify
 before locks change.
 
-### Pack the SkillSpector archive
+### Pack a tool
 
-1. On Ubuntu 24.04 x64, put the pinned Python on `PATH`. Install `zstd`
-   if it is missing. Run the next steps from the repo root.
-2. Run `export RUNNER_TEMP=$(mktemp -d)`, then
-   `bash scripts/skillspector/package.sh`.
-3. Copy the two hashes into [skillspector-archive.json](security-tools/skillspector-archive.json).
-   Use the first for `lockSha256` and the second for `archiveSha256`.
+The weekly job updates the hashes for you. For a manual bump on Ubuntu
+24.04 x64, use the pinned Node.js or Python release. SkillSpector also
+needs `zstd`.
 
-When the inputs change on `master`, the [publish job](.github/workflows/publish-skillspector.yml)
-checks both hashes before it uploads the archive to GitHub Container Registry (GHCR).
+1. Run `export RUNNER_TEMP=$(mktemp -d)`.
+2. Run `bash scripts/agentshield/package.sh` or `bash scripts/skillspector/package.sh`.
+3. Copy the lock and archive hashes to `security-tools/<tool>-archive.json`.
+   For SkillSpector, also set `patchSha256` to the printed patch hash.
+   Repack it when the patch changes.
+
+On `master`, the [publish job](.github/workflows/publish-security-tools.yml)
+checks each tool and uploads only missing versions to
+`ghcr.io/socketdev/workflows/security-tools`. Each tool has its own tag
+and download. A change to one tool leaves the rest in place.
+
+GitHub makes new packages private. After the first upload, open the
+package and choose **Package settings → Change visibility → Public**.
+Rerun the publish job to check that anyone can download the tools.
+This one-time change is permanent.
 
 ### How CI checks downloads
 
@@ -136,10 +146,11 @@ checks both hashes before it uploads the archive to GitHub Container Registry (G
 - Both npm installs require exact registry files and SHA-512 hashes.
 - CI checks cached wheel names and SHA-256 before running linters.
   If needed, pip installs the locked dependencies.
-- Grant repos read access to the SkillSpector and zizmor packages under
-  **Manage Actions access** in GHCR. If the archive is missing or GHCR is
-  unavailable, CI uses the locked wheels. A bad GHCR hash stops the job.
-  The next zizmor lock change switches CI back to the PyPI release.
+- Repos download the public tools without a login. If a download is
+  unavailable, CI installs that tool from its lock file. A bad hash stops
+  the job.
+- jactionlint uses its PyPI wheel. The next zizmor lock change switches
+  the custom build to the new release wheel.
 
 ## Inspect an upstream action
 

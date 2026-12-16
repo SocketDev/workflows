@@ -12,7 +12,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-  packages: read # Pull scanner archives from GHCR.
 jobs:
   zizmor:
     name: Audit GitHub Actions
@@ -183,13 +182,6 @@ jobs:
           mode: restore
         env:
           ZIZMOR_SHA256: ${{ steps.bulk_pin.outputs.sha }}
-      - name: Use bulk advisory lookups
-        id: bulk
-        if: ${{ steps.bulk_pin.outputs.sha }}
-        working-directory: ${{ env.WORKFLOW_TOOLS }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/restore-archive.sh zizmor
       - name: Restore linter wheels
         id: linter_downloads
         if: ${{ steps.plan.outputs.linters }}
@@ -197,13 +189,24 @@ jobs:
         with:
           mode: restore
         env:
-          ZIZMOR_READY: ${{ steps.bulk.outputs.ready }}
           LINTERS: ${{ steps.plan.outputs.linters }}
+      - name: Fetch missing security tools
+        id: archives
+        if: ${{ steps.plan.outputs.linters || steps.plan.outputs.skillspector || steps.plan.outputs.agentshield }}
+        working-directory: ${{ env.WORKFLOW_TOOLS }}
+        env:
+          LINTERS: ${{ steps.plan.outputs.linters }}
+          AGENTSHIELD: ${{ steps.plan.outputs.agentshield && github.repository != 'SocketDev/workflows' }}
+        run: |
+          read -ra tools <<< "$LINTERS"
+          if [[ -s "$RUNNER_TEMP/skill-files" ]]; then tools+=(skillspector); fi
+          if [[ "$AGENTSHIELD" == true ]]; then tools+=(agentshield); fi
+          bash scripts/restore-archive.sh "${tools[@]}"
       - name: Install workflow scanners
         if: ${{ steps.plan.outputs.linters }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         env:
-          LINTERS: ${{ steps.bulk.outputs.ready && 'jactionlint' || steps.plan.outputs.linters }}
+          LINTERS: ${{ steps.archives.outputs.zizmor && 'jactionlint' || steps.plan.outputs.linters }}
         run: |
           read -ra tools <<< "$LINTERS"
           bash scripts/install-scanners.sh "${tools[@]}"
@@ -245,9 +248,13 @@ jobs:
         id: skill_archive
         if: ${{ steps.plan.outputs.skillspector }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/restore-archive.sh skillspector
+        run: |
+          if [[ -f "$RUNNER_TEMP/skillspector.tar.zst" ]]; then
+            cd "$RUNNER_TEMP"
+            python3.12 -I -m venv --without-pip security-tools
+            tar --zstd -xf skillspector.tar.zst -C security-tools/lib/python3.12/site-packages
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore Node and skill downloads
         id: agent_downloads
         if: ${{ env.NODE_ARCHIVE || (steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true') }}
@@ -291,13 +298,15 @@ jobs:
         continue-on-error: true
         if: ${{ steps.plan.outputs.agentshield }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
+        env:
+          AGENTSHIELD_READY: ${{ steps.archives.outputs.agentshield }}
         run: bash "$WORKFLOW_TOOLS/scripts/workflows/audit/agentshield/scan.sh"
       - name: Install SkillSpector
         if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
         run: bash scripts/install-scanners.sh skillspector
       - name: Apply the SkillSpector text cache backport
-        if: ${{ steps.plan.outputs.skillspector }}
+        if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         run: bash "$WORKFLOW_TOOLS/scripts/skillspector/apply-backport.sh"
       - name: Scan tracked skills
         id: skills
@@ -326,6 +335,6 @@ jobs:
           mode: save
         env:
           ZIZMOR_SHA256: ${{ steps.bulk_pin.outputs.sha }}
-          ZIZMOR_READY: ${{ steps.bulk.outputs.ready }}
+          ZIZMOR_READY: ${{ steps.archives.outputs.zizmor }}
           LINTERS: ${{ steps.plan.outputs.linters }}
           SKILLSPECTOR: ${{ steps.skill_archive.outputs.ready != 'true' && steps.plan.outputs.skillspector }}

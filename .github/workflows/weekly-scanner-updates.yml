@@ -32,15 +32,7 @@ jobs:
       - name: Install verified Python
         run: bash scripts/install-python.sh
       - name: Install verified Node.js
-        run: |
-          version=$(jq -er '.node.version' .config/runtimes.json)
-          digest=$(jq -er '.node["linux-x64"].sha256' .config/runtimes.json)
-          [[ "$version" =~ ^26\.[0-9]+\.[0-9]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-          archive="node-v$version-linux-x64.tar.xz"
-          curl -fsSL --retry 3 "https://nodejs.org/dist/v$version/$archive" -o "$RUNNER_TEMP/$archive"
-          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$archive" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/${archive%.tar.xz}/bin" >> "$GITHUB_PATH"
+        run: bash scripts/install-node.sh
       - name: Check scanner pins and advisory status
         run: |
           set -o pipefail
@@ -73,20 +65,25 @@ jobs:
               test -x "$RUNNER_TEMP/linters/bin/$tool"
             done
           fi
-          if ! git diff --quiet -- security-tools/package-lock.json; then
-            npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
-            test -x security-tools/node_modules/.bin/agentshield
-          fi
-          if ! git diff --quiet -- security-tools/skillspector.txt; then
-            bash scripts/skillspector/package.sh
-            test -x "$RUNNER_TEMP/security-tools/bin/skillspector"
-            lock_hash=$(sha256sum security-tools/skillspector.txt | cut -d ' ' -f 1)
-            archive_hash=$(sha256sum "$RUNNER_TEMP/skillspector.tar.zst" | cut -d ' ' -f 1)
-            manifest=security-tools/skillspector-archive.json
-            jq --arg lock "$lock_hash" --arg archive "$archive_hash" \
-              '.lockSha256 = $lock | .archiveSha256 = $archive' "$manifest" > "$RUNNER_TEMP/manifest.json"
+          refresh_archive() {
+            local tool=$1 lock=$2 archive=$3 manifest="security-tools/$1-archive.json"
+            local lock_hash archive_hash patch_hash=
+            git diff --quiet -- "$lock" && return 0
+            bash "scripts/$tool/package.sh"
+            lock_hash=$(sha256sum "$lock")
+            archive_hash=$(sha256sum "$RUNNER_TEMP/$archive")
+            if [[ "$tool" == skillspector ]]; then
+              patch_hash=$(sha256sum scripts/skillspector/reuse-text-views.patch)
+            fi
+            jq --arg lock "${lock_hash%% *}" --arg archive "${archive_hash%% *}" \
+              --arg patch "${patch_hash%% *}" '
+              .lockSha256 = $lock | .archiveSha256 = $archive |
+              if $patch != "" then .patchSha256 = $patch else . end
+            ' "$manifest" > "$RUNNER_TEMP/manifest.json"
             mv "$RUNNER_TEMP/manifest.json" "$manifest"
-          fi
+          }
+          refresh_archive agentshield security-tools/package-lock.json agentshield.tar.gz
+          refresh_archive skillspector security-tools/skillspector.txt skillspector.tar.zst
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Mint enterprise PR bot token
         id: bot
@@ -153,7 +150,7 @@ jobs:
             .config/security-tools.json
             security-tools/{jactionlint,skillspector,zizmor}.txt
             security-tools/package{,-lock}.json
-            security-tools/skillspector-archive.json
+            security-tools/{agentshield,skillspector}-archive.json
           )
           attachments="$RUNNER_TEMP/commit-additions.jsonl"
           : > "$attachments"

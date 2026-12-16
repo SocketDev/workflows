@@ -6,14 +6,22 @@ import { describe, expect, test } from 'vitest'
 import { repoRoot } from '../../../scripts/paths/repo.mts'
 import { temporaryRepo } from '../../helpers/repo.mts'
 
+const patch = 'scripts/skillspector/reuse-text-views.patch'
+
 function sha(bytes: Buffer | string) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-test('the GHCR pin matches the current SkillSpector wheel lock', () => {
+test.each([
+  ['skillspector', 'skillspector.txt'],
+  ['agentshield', 'package-lock.json'],
+])('the GHCR pin matches the current %s lock', (tool, lock) => {
   const locks = path.join(repoRoot, 'security-tools')
-  const pin = JSON.parse(readFileSync(path.join(locks, 'skillspector-archive.json'), 'utf8'))
-  expect(pin.lockSha256).toBe(sha(readFileSync(path.join(locks, 'skillspector.txt'))))
+  const pin = JSON.parse(readFileSync(path.join(locks, `${tool}-archive.json`), 'utf8'))
+  if (tool === 'skillspector') {
+    expect(pin.patchSha256).toBe(sha(readFileSync(path.join(repoRoot, patch))))
+  }
+  expect(pin.lockSha256).toBe(sha(readFileSync(path.join(locks, lock))))
 })
 
 test('a new PyPI lock retires the bulk build', async () => {
@@ -33,12 +41,12 @@ test('a new PyPI lock retires the bulk build', async () => {
     return readFileSync(env, 'utf8')
   }
   expect(selected()).toBe(`sha=${pinData.archiveSha256}\n`)
-  writeFileSync(lock, 'new wheel lock')
+  writeFileSync(lock, readFileSync(path.join(repoRoot, 'security-tools/zizmor.txt')))
   expect(selected()).toBe('')
 })
 
-describe.each(['skillspector', 'zizmor'])('%s', (tool) => {
-  test.each(['verified', 'forbidden', 'missing', 'corrupt'])(
+describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
+  test.each(['verified', 'forbidden', 'missing', 'corrupt', ...(tool === 'skillspector' ? ['changed-patch'] : [])])(
     'restores a %s archive',
     async (scenario) => {
       const { root, locks } = await temporaryRepo()
@@ -51,15 +59,21 @@ describe.each(['skillspector', 'zizmor'])('%s', (tool) => {
       if (tool === 'zizmor') {
         writeFileSync(path.join(root, tool), 'bulk', { mode: 0o755 })
         execFileSync('tar', ['-czf', blob, '-C', root, tool])
+      } else if (tool === 'agentshield') {
+        mkdirSync(path.join(root, 'node_modules/.bin'), { recursive: true })
+        writeFileSync(path.join(root, 'node_modules/.bin/agentshield'), 'scan', { mode: 0o755 })
+        execFileSync('tar', ['-czf', blob, '-C', root, 'node_modules'])
       } else {
+        mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
+        writeFileSync(path.join(root, patch), scenario === 'changed-patch' ? 'edited' : 'patch')
         writeFileSync(path.join(root, 'marker.py'), 'verified = True\n')
         execFileSync('tar', ['--zstd', '-cf', blob, '-C', root, 'marker.py'])
       }
-      writeFileSync(path.join(locks, `${tool}.txt`), 'wheel lock')
+      writeFileSync(path.join(locks, tool === 'agentshield' ? 'package-lock.json' : `${tool}.txt`), 'wheel lock')
       writeFileSync(path.join(locks, `${tool}-archive.json`), JSON.stringify({
-        package: `socketdev/workflows/${tool}`,
         commit: 'a'.repeat(40),
         lockSha256: sha('wheel lock'),
+        patchSha256: sha('patch'),
         archiveSha256: sha(readFileSync(blob)),
       }))
       if (scenario === 'corrupt') writeFileSync(blob, 'bad bytes')
@@ -86,11 +100,18 @@ echo 200
           PATH: root + path.delimiter + process.env.PATH,
           BLOB: blob, SCENARIO: scenario, RUNNER_TEMP: temp,
           GITHUB_PATH: path.join(root, 'path'),
-          GH_TOKEN: 'test', GITHUB_ACTOR: 'test', GITHUB_OUTPUT: output,
+          GITHUB_OUTPUT: output,
         },
       })
-      expect(result.status, result.stderr).toBe(scenario === 'corrupt' ? 1 : 0)
-      expect(readFileSync(output, 'utf8')).toBe(scenario === 'verified' ? 'ready=true\n' : '')
+      expect(result.status, result.stderr).toBe(scenario === 'corrupt' || scenario === 'changed-patch' ? 1 : 0)
+      const verified = scenario === 'verified'
+      expect(readFileSync(output, 'utf8')).toBe(
+        verified && tool !== 'skillspector' ? `${tool}=true\n` : '',
+      )
+      if (tool === 'agentshield') {
+        expect(existsSync(path.join(locks, 'node_modules/.bin/agentshield'))).toBe(verified)
+        return
+      }
       if (tool === 'zizmor') {
         expect(existsSync(zizmor)).toBe(scenario === 'verified')
         if (scenario === 'verified') {
@@ -99,10 +120,163 @@ echo 200
         }
         return
       }
-      if (scenario === 'verified') {
-        const python = path.join(temp, 'security-tools/bin/python')
-        execFileSync(python, ['-I', '-c', 'import marker; assert marker.verified'])
-      }
+      const archive = path.join(temp, 'skillspector.tar.zst')
+      expect(existsSync(archive)).toBe(verified)
+      if (verified) expect(readFileSync(archive)).toEqual(readFileSync(blob))
     },
   )
 })
+
+test.each(['cold', 'warm', 'missing', 'corrupt'])(
+  'uses one anonymous pull token for uncached wheels (%s)',
+  async (mode) => {
+    const { root, locks } = await temporaryRepo()
+    const temp = path.join(root, 'temp')
+    const wheels = path.join(temp, 'linter-wheels')
+    mkdirSync(locks)
+    mkdirSync(wheels, { recursive: true })
+    const tools = ['jactionlint', 'zizmor']
+    for (const tool of tools) {
+      const name = `${tool}-1-py3-none-any.whl`
+      writeFileSync(path.join(locks, `${tool}.txt`),
+        `${tool}==1 --hash=sha256:${sha(tool)} # https://files.pythonhosted.org/packages/${name}\n`)
+      if (mode === 'warm') writeFileSync(path.join(wheels, name), tool)
+    }
+    writeFileSync(path.join(locks, 'zizmor-archive.json'), JSON.stringify({
+      lockSha256: sha('retired'),
+    }))
+    writeFileSync(path.join(root, 'curl'), `#!/bin/bash
+set -eu
+echo "$*" >> calls
+while [[ "$1" != -o ]]; do shift; done
+out=$2
+case "$*" in
+  *https://ghcr.io/token*) echo '{"token":"fixture"}' > "$out" ;;
+  *https://ghcr.io/v2/socketdev/workflows/security-tools/blobs/sha256:${sha('zizmor')})
+    if [[ "$MODE" == missing ]]; then echo 404; exit 0; fi
+    printf zizmor > "$out" ;;
+  *https://ghcr.io/v2/socketdev/workflows/security-tools/blobs/sha256:${sha('jactionlint')})
+    if [[ "$MODE" == corrupt ]]; then printf bad; else printf jactionlint; fi > "$out" ;;
+  *) echo 400; exit 0 ;;
+esac
+echo 200
+`, { mode: 0o755 })
+    const run = spawnSync('bash', [path.join(repoRoot, 'scripts/restore-archive.sh'), ...tools], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        PATH: root + path.delimiter + process.env.PATH, MODE: mode,
+        RUNNER_TEMP: temp,
+      },
+    })
+    expect(run.status, run.stderr).toBe(mode === 'corrupt' ? 1 : 0)
+    const calls = path.join(root, 'calls')
+    if (mode === 'warm') {
+      expect(existsSync(calls)).toBe(false)
+    } else {
+      const log = readFileSync(calls, 'utf8')
+      const tokenRequest = log.split('\n').find(line => line.includes('https://ghcr.io/token'))!
+      expect(tokenRequest).not.toMatch(/(?: -u |--user|Authorization:)/)
+      expect(log.match(/scope=repository:socketdev\/workflows\/security-tools:pull/g)).toHaveLength(1)
+      expect(log.match(/Authorization: Bearer fixture/g)).toHaveLength(2)
+    }
+    for (const tool of tools) {
+      const file = path.join(wheels, `${tool}-1-py3-none-any.whl`)
+      if ((mode === 'missing' && tool === 'zizmor') || (mode === 'corrupt' && tool === 'jactionlint')) {
+        expect(existsSync(file)).toBe(false)
+      } else {
+        expect(readFileSync(file, 'utf8')).toBe(tool)
+      }
+    }
+  },
+)
+
+test.each(['verified', 'missing', 'corrupt'])(
+  'publishes only a planned, verified archive (%s)',
+  async (mode) => {
+    const { root, locks } = await temporaryRepo()
+    mkdirSync(locks)
+    mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
+    writeFileSync(path.join(root, patch), readFileSync(path.join(repoRoot, patch)))
+    for (const name of ['skillspector.txt', 'skillspector-archive.json', 'zizmor.txt',
+      'zizmor-archive.json', 'jactionlint.txt', 'package-lock.json']) {
+      writeFileSync(path.join(locks, name), readFileSync(path.join(repoRoot, 'security-tools', name)))
+    }
+    writeFileSync(path.join(locks, 'agentshield-archive.json'), JSON.stringify({
+      lockSha256: sha(readFileSync(path.join(locks, 'package-lock.json'))),
+      archiveSha256: sha('agent'),
+    }))
+    writeFileSync(path.join(root, 'publish-agentshield'), '')
+    writeFileSync(path.join(root, 'skillspector.tar.zst'), 'unplanned')
+    if (mode !== 'missing') {
+      writeFileSync(path.join(root, 'agentshield.tar.gz'), mode === 'verified' ? 'agent' : 'bad')
+    }
+    writeFileSync(path.join(root, 'oras'), `#!/bin/bash
+if [[ "$1" == login ]]; then cat >/dev/null; exit 0; fi
+echo "$*" >> "$RUNNER_TEMP/pushed"
+`, { mode: 0o755 })
+    const result = spawnSync('bash', [path.join(repoRoot, 'scripts/publish-archive.sh'), 'publish'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH, RUNNER_TEMP: root, GH_TOKEN: 'test',
+        GITHUB_ACTOR: 'test', GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_REPOSITORY: 'SocketDev/workflows',
+      },
+    })
+    const pushed = path.join(root, 'pushed')
+    if (mode !== 'verified') {
+      expect(result.status).not.toBe(0)
+      expect(existsSync(pushed)).toBe(false)
+      return
+    }
+    expect(result.status, result.stderr).toBe(0)
+    const lines = readFileSync(pushed, 'utf8').trim().split('\n')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(`ghcr.io/socketdev/workflows/security-tools:agentshield-${sha('agent')} agentshield.tar.gz:application/gzip`)
+  },
+)
+
+test.each([true, false])('checks public access without a login (public=%s)', async (isPublic) => {
+  const { root } = await temporaryRepo()
+  writeFileSync(path.join(root, 'oras'), `#!/bin/bash
+set -eu
+echo "$*" > "$RUNNER_TEMP/request"
+exit ${isPublic ? 0 : 1}
+`, { mode: 0o755 })
+  const result = spawnSync('bash', [path.join(repoRoot, 'scripts/publish-archive.sh'), 'check'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, RUNNER_TEMP: root },
+  })
+  expect(readFileSync(path.join(root, 'request'), 'utf8')).toMatch(
+    /^manifest fetch --descriptor ghcr\.io\/socketdev\/workflows\/security-tools:jactionlint-[a-f0-9]{64}\n$/,
+  )
+  expect(result.status, result.stderr).toBe(isPublic ? 0 : 1)
+  if (!isPublic) expect(result.stdout).toContain('Change visibility')
+})
+
+test.each(['dependency', 'missing', 'duplicate', 'bad-hash'])(
+  'validates the whole lock and selects the linter wheel (%s)',
+  async mode => {
+    const { root, locks } = await temporaryRepo()
+    mkdirSync(locks)
+    const line = (tool: string, version = '1') =>
+      `${tool}==${version} --hash=sha256:${sha(tool)} # https://files.pythonhosted.org/packages/${tool}-${version}-py3-none-any.whl`
+    const pins = [line('dep')]
+    if (mode !== 'missing') pins.push(line('jactionlint'))
+    if (mode === 'duplicate') pins.push(line('jactionlint', '2'))
+    if (mode === 'bad-hash') pins.push(line('other').replace(sha('other'), 'x'))
+    writeFileSync(path.join(locks, 'jactionlint.txt'), pins.join('\n') + '\n')
+    const result = spawnSync('python3.12', [
+      '-I', '-B', '-S', path.join(repoRoot, 'scripts/scanner_wheels.py'), '--archive', 'jactionlint',
+    ], { cwd: root, encoding: 'utf8' })
+    if (mode === 'dependency') {
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toBe(`${sha('jactionlint')} https://files.pythonhosted.org/packages/jactionlint-1-py3-none-any.whl\n`)
+    } else {
+      expect(result.status).toBe(1)
+      expect(result.stdout).toBe('')
+    }
+  },
+)

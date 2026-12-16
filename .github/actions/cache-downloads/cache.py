@@ -173,7 +173,10 @@ def main():
     if os.getenv("ZIZMOR_SHA256"):
         entries.append(("zizmor-hit", archive_download, (
             "zizmor", "zizmor.tar.gz", os.environ["ZIZMOR_SHA256"])))
-    if os.getenv("ZIZMOR_READY") == "true" and "zizmor" in linters:
+    # A pin alone cannot prove the archive was available. On a miss, restore
+    # the same fallback wheel set that a previous offline run saved.
+    bulk = (temp / "zizmor-hit").is_file() or os.getenv("ZIZMOR_READY") == "true"
+    if bulk and "zizmor" in linters:
         linters.remove("zizmor")
     if linters:
         entries.append(("linter-wheels-hit", wheels, ("linter-wheels", linters)))

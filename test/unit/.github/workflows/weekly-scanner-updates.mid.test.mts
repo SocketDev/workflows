@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { generateKeyPairSync, verify } from 'node:crypto'
+import { createHash, generateKeyPairSync, verify } from 'node:crypto'
 import { once } from 'node:events'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -102,4 +102,42 @@ test('mints a signed App token for this repo and masks it before writing the out
   } finally {
     server.close()
   }
+})
+
+test.each(['ready', 'missing'])('only pins a complete AgentShield update (%s)', async mode => {
+  const { root, locks } = await temporaryRepo()
+  const output = path.join(root, 'output')
+  const manifest = path.join(locks, 'agentshield-archive.json')
+  mkdirSync(locks)
+  mkdirSync(path.join(root, 'scripts/agentshield'), { recursive: true })
+  writeFileSync(path.join(root, 'scanner-plan'), 'ecc-agentshield\n')
+  writeFileSync(path.join(locks, 'package-lock.json'), 'lock')
+  writeFileSync(manifest, '{}')
+  writeFileSync(output, '')
+  writeFileSync(path.join(root, 'scripts/agentshield/package.sh'),
+    mode === 'ready' ? 'printf archive > "$RUNNER_TEMP/agentshield.tar.gz"' : 'exit 0')
+  const args = step('Verify scanner updates')
+  // Stub the update and mark only the npm lock as changed. macOS Bash lacks mapfile.
+  args[args.length - 1] = `
+    gh() { :; }
+    node() { :; }
+    git() { [[ "$4" != security-tools/package-lock.json ]]; }
+    if ! type mapfile >/dev/null 2>&1; then mapfile() { scanners=(ecc-agentshield); }; fi
+  ` + args.at(-1)
+  const job = run('bash', args, {
+    cwd: root,
+    env: { PATH: process.env.PATH, RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'fixture/workflows' },
+  })
+  if (mode === 'missing') {
+    await expect(job).rejects.toThrow()
+    expect(readFileSync(manifest, 'utf8')).toBe('{}')
+    expect(readFileSync(output, 'utf8')).toBe('')
+    return
+  }
+  await job
+  expect(JSON.parse(readFileSync(manifest, 'utf8'))).toEqual({
+    lockSha256: createHash('sha256').update('lock').digest('hex'),
+    archiveSha256: createHash('sha256').update('archive').digest('hex'),
+  })
+  expect(readFileSync(output, 'utf8')).toBe('ready=true\n')
 })
