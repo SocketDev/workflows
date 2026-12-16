@@ -12,6 +12,7 @@ on:
       - scripts/install-scanners.sh
       - scripts/scanner_wheels.py
       - scripts/skillspector/package.sh
+      - scripts/skillspector/compress.mts
       - scripts/skillspector/apply-backport.sh
       - scripts/skillspector/reuse-text-views.patch
       - scripts/agentshield/package.sh
@@ -59,14 +60,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-archive.sh plan
       - name: Install verified Node.js
-        if: ${{ steps.plan.outputs.agentshield }}
+        if: ${{ steps.plan.outputs.agentshield || steps.plan.outputs.skillspector }}
         run: bash scripts/install-node.sh
       - name: Package AgentShield
         if: ${{ steps.plan.outputs.agentshield }}
         run: bash scripts/agentshield/package.sh
       - name: Package SkillSpector
         if: ${{ steps.plan.outputs.skillspector }}
-        run: bash scripts/skillspector/package.sh
+        run: |
+          bash scripts/skillspector/package.sh
+          source scripts/archive-pin.sh
+          archive_pin skillspector
+          verify_archive "$RUNNER_TEMP/$archive"
       - name: Build the pinned zizmor commit
         if: ${{ steps.plan.outputs.zizmor }}
         run: bash scripts/zizmor/package.sh

@@ -137,14 +137,15 @@ before locks change.
 ### Pack a tool
 
 The weekly job updates the hashes for you. For a manual bump on Ubuntu
-24.04 x64, use the pinned Node.js or Python release. SkillSpector also
-needs `zstd`.
+24.04 x64, use [the pinned Node.js release](.config/runtimes.json).
+SkillSpector also needs the pinned Python release. Node.js packs the
+files without running code from the new Python packages.
 
 1. Run `export RUNNER_TEMP=$(mktemp -d)`.
 2. Run `bash scripts/agentshield/package.sh` or `bash scripts/skillspector/package.sh`.
 3. Copy the lock and archive hashes to `security-tools/<tool>-archive.json`.
    For SkillSpector, also set `patchSha256` to the printed patch hash.
-   Repack it when the patch changes.
+   Repack it when the patch or Node.js compressor changes.
 
 On `master`, the [publish job](.github/workflows/publish-security-tools.yml)
 checks each tool and uploads only missing versions to
