@@ -76,38 +76,31 @@ async function runner(
   env.GITHUB_SHA = remote('consumer', targetFiles)
   const consumer = path.join(remotes, 'SocketDev/consumer.git')
   const baseSha = base && git(consumer, 'rev-parse', base === 'parent' ? 'HEAD~2' : 'HEAD')
-  const project = 'scripts/project-claude-files.mts'
-  const installer = 'scripts/install-scanners.sh'
   const pin = 'tool==1 --hash=x # https://example.org/wheel.whl\n'
-  const reviewedTriggerFiles = [
+  const toolFiles = [
     'approved-workflows/claude-comment.yml',
     'scripts/paths/repo.mts',
+    'scripts/project-claude-files.mts',
     'scripts/reviewed-triggers.mts',
+    'scripts/check-npm-lock.mts',
+    'scripts/install-scanners.sh',
+    'scripts/scan-skills.py',
+    'scripts/workflows/audit/agentshield/scan.sh',
+    'scripts/workflows/audit/jactionlint/check-policy.sh',
+    'scripts/workflows/audit/skillspector/scan.sh',
+    'security-tools/package.json',
+    'security-tools/package-lock.json',
   ]
   const workflowSha = remote('workflows', {
     ...Object.fromEntries(
-      reviewedTriggerFiles.map(name => [
+      toolFiles.map(name => [
         name,
         readFileSync(path.join(repoRoot, name), 'utf8'),
       ]),
     ),
     'docs/unused.md': 'tool documentation',
-    'scripts/check-npm-lock.mts': readFileSync(
-      path.join(repoRoot, 'scripts/check-npm-lock.mts'),
-      'utf8',
-    ),
-    'security-tools/package.json': readFileSync(
-      path.join(repoRoot, 'security-tools/package.json'),
-      'utf8',
-    ),
-    'security-tools/package-lock.json': readFileSync(
-      path.join(repoRoot, 'security-tools/package-lock.json'),
-      'utf8',
-    ),
-    [installer]: readFileSync(path.join(repoRoot, installer), 'utf8'),
     'security-tools/jactionlint.txt': pin,
     'security-tools/zizmor.txt': pin,
-    [project]: readFileSync(path.join(repoRoot, project), 'utf8'),
     'security-tools/skillspector.txt': pin,
   })
   const calls = path.join(root, 'calls')
@@ -196,7 +189,7 @@ async function runner(
   return { env, git, scan, outputs, baseSha, workflowSha, target: path.join(workspace, 'target') }
 }
 
-test('scans the consumer commit with the pinned workflow tools', async () => {
+test('scans the consumer commit with the pinned workflow tools', { timeout: 15_000 }, async () => {
   const approved = '.github/workflows/claude-comment.yml'
   const { env, git, scan, workflowSha } = await runner({
     '.github/workflows/build.yml': 'name: Build',
@@ -263,11 +256,13 @@ test('scans the consumer commit with the pinned workflow tools', async () => {
     'Repository instructions',
   )
   expect(readdirSync(config)).toEqual(['CLAUDE.md'])
+  const skillScanner = path.join(tools, 'scripts/scan-skills.py')
+  expect(existsSync(skillScanner)).toBe(true)
   expect(args('python')).toEqual([
     workspace,
     '-I',
     '-B',
-    path.join(tools, 'scripts/scan-skills.py'),
+    skillScanner,
     path.join(env.RUNNER_TEMP, 'skill-files'),
     '--parallel',
   ])
@@ -321,6 +316,21 @@ test('leaves an unrelated file out of a checkout with no scanner inputs', async 
   expect(readdirSync(target)).toEqual(['.git'])
 })
 
+function runAgentShield(root: string) {
+  file(root, 'bin/node', '#!/bin/sh\nexit 0\n', 0o755)
+  return spawnSync('bash', ['-c', workflowStep('Scan Claude configuration').run], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH,
+      GITHUB_REPOSITORY: 'SocketDev/workflows',
+      GITHUB_WORKSPACE: root,
+      RUNNER_TEMP: root,
+      WORKFLOW_TOOLS: repoRoot,
+    },
+  })
+}
+
 test('AgentShield reports counts without leaking evidence or masking failure', async () => {
   const { root } = await temporaryRepo()
   const token = 'synthetic-credential'
@@ -328,10 +338,7 @@ test('AgentShield reports counts without leaking evidence or masking failure', a
   const report = JSON.stringify({ summary: counts, evidence: token })
   file(root, 'security-tools/node_modules/.bin/agentshield',
     `#!/bin/sh\necho '${report}'\necho '${token}' >&2\nexit 12\n`, 0o755)
-  const step = workflowStep('Scan Claude configuration').run
-  const result = spawnSync('bash', ['-eo', 'pipefail', '-c',
-    step.slice(step.indexOf('report=$(mktemp)'))],
-    { cwd: root, encoding: 'utf8' })
+  const result = runAgentShield(root)
   expect(result.status).toBe(12)
   expect(result.stderr).toBe('')
   expect(JSON.parse(result.stdout)).toEqual(counts)
@@ -351,13 +358,7 @@ test.each([0, 2])('the import scan keeps its own exit status (%s)', async import
   ].join('\n')
   file(root, 'security-tools/node_modules/.bin/agentshield', scanner, 0o755)
   file(root, 'bin/python3.12', '#!/bin/sh\ncase "$3" in *-imports) exit 2;; esac\n', 0o755)
-  const step = workflowStep('Scan Claude configuration').run
-  const result = spawnSync('bash', ['-eo', 'pipefail', '-c',
-    'config=claude-config\n' + step.slice(step.indexOf('report=$(mktemp)'))], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH },
-  })
+  const result = runAgentShield(root)
   expect(result.status).toBe(importStatus)
   expect(result.stdout).toContain('Scanning imported AGENTS.md')
 })

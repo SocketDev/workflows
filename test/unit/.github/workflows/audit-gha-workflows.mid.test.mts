@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vitest'
+import { parse } from 'yaml'
 import { repoRoot } from '../../../../scripts/paths/repo.mts'
 import { temporaryRepo } from '../../../helpers/repo.mts'
 import { workflowStep } from '../../../helpers/workflow.mts'
@@ -131,6 +132,7 @@ test('policy skips GitHub lookups unless the plan asks for them', async () => {
         RUNNER_TEMP: root,
         GITHUB_REPOSITORY: 'SocketDev/consumer',
         ONLINE: online,
+        WORKFLOW_TOOLS: repoRoot,
       },
     })
     expect(result.status).toBe(0)
@@ -182,6 +184,49 @@ test.each([
   }
   expect(seen).toContain('first action.yml')
   expect(seen).not.toContain('second action.yml')
+})
+
+const releaseImage = 'ghcr.io/owner/sample.action:1.2.3'
+const dockerAction = (image: string) =>
+  `runs:\n  using: docker\n  image: "docker://${image}" # release\n`
+
+test.each([
+  ['root action', 'action.yml', dockerAction(releaseImage), true],
+  ['inline YAML', 'action.yaml', `runs: {using: docker, image: 'docker://${releaseImage}'}`, true],
+  ['other repo', 'action.yml', dockerAction('ghcr.io/owner/sample-action:1.2.3'), false],
+  ['other owner', 'action.yml', dockerAction('ghcr.io/other/sample.action:1.2.3'), false],
+  ['other registry', 'action.yml', dockerAction('docker.io/owner/sample.action:1.2.3'), false],
+  ['latest tag', 'action.yml', dockerAction('ghcr.io/owner/sample.action:latest'), false],
+  ['digest', 'action.yml', dockerAction(`${releaseImage}@sha256:${'a'.repeat(64)}`), false],
+  ['example in a description', 'action.yml',
+    `description: |\n  image: docker://${releaseImage}\nruns: {using: composite, steps: []}`, false],
+] as const)('limits the release-image policy for %s', async (_, file, action, allowed) => {
+  const { root } = await temporaryRepo()
+  mkdirSync(path.join(root, 'nested'))
+  writeFileSync(path.join(root, file), action)
+  writeFileSync(path.join(root, 'nested/action.yml'), dockerAction(releaseImage))
+  writeFileSync(path.join(root, 'lint-files'), `${file}\0nested/action.yml\0`)
+  writeFileSync(path.join(root, 'jactionlint'), `#!/bin/bash
+set -eu
+[[ "$1" == --config-file && " $* " == *" --online=strict "* ]]
+config=$2
+until [[ "$1" == -- ]]; do shift; done
+shift
+for file; do cp "$config" "$file.config"; done
+`, { mode: 0o755 })
+  execFileSync('bash', ['-c', workflowStep('Check workflow policy and action references').run], {
+    cwd: root,
+    env: {
+      PATH: root + path.delimiter + process.env.PATH,
+      RUNNER_TEMP: root,
+      GITHUB_REPOSITORY: 'Owner/Sample.Action',
+      ONLINE: 'true',
+      WORKFLOW_TOOLS: repoRoot,
+    },
+  })
+  const policy = { rules: { 'unpinned-images': { policies: { [releaseImage]: 'tag-pin' } } } }
+  expect(parse(readFileSync(path.join(root, file + '.config'), 'utf8'))).toEqual(allowed ? policy : {})
+  expect(parse(readFileSync(path.join(root, 'nested/action.yml.config'), 'utf8'))).toEqual({})
 })
 
 test.each([
@@ -302,7 +347,7 @@ test.each([
   writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
   const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
     cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: repo },
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: repo, WORKFLOW_TOOLS: repoRoot },
   })
   expect(result.status === 0).toBe(pass)
   if (pass) expect(result.stdout.toString()).toContain('::warning::')
@@ -314,11 +359,14 @@ test('a deadline on the whole online lint batch fails the scan', async () => {
   writeFileSync(path.join(root, 'lint-files'), 'workflow.yml\0')
   const result = spawnSync('bash', ['-e', '-c', workflowStep('Check workflow policy and action references').run], {
     cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer', ONLINE: 'true' },
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'SocketDev/consumer', ONLINE: 'true', WORKFLOW_TOOLS: repoRoot },
     encoding: 'utf8',
   })
   expect(result.status).toBe(124)
-  expect(result.stdout.split('\n').slice(0, 3)).toEqual(['--kill-after=5s', '2m', 'xargs'])
+  expect(result.stdout.trimEnd().split('\n')).toEqual([
+    '--kill-after=5s', '2m', 'bash',
+    path.join(repoRoot, 'scripts/workflows/audit/jactionlint/check-policy.sh'),
+  ])
 })
 
 test('the skills deadline reports a failure', async () => {
@@ -326,7 +374,7 @@ test('the skills deadline reports a failure', async () => {
   writeFileSync(path.join(root, 'timeout'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit 124\n', { mode: 0o755 })
   const result = spawnSync('bash', ['-e', '-c', workflowStep('Scan tracked skills').run], {
     cwd: root,
-    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, WORKFLOW_TOOLS: root },
+    env: { PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root, WORKFLOW_TOOLS: repoRoot },
     encoding: 'utf8',
   })
   expect(result.status).toBe(124)

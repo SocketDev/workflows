@@ -205,32 +205,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ONLINE: ${{ steps.plan.outputs.online }}
-        run: |
-          export PATH="$RUNNER_TEMP/linters/bin:$PATH"
-          printf '{}\n' > "$RUNNER_TEMP/jactionlint.yaml"
-          # Only downstream policy findings are advisory. A failed lookup or
-          # broken scanner must not look like a clean scan.
-          flags=(--min-severity=error)
-          if [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ]]; then
-            flags=(--strict-exit)
-          fi
-          if [[ "$ONLINE" == true ]]; then
-            flags+=(--online=strict --online-token-env=GH_TOKEN)
-          else
-            echo 'Workflow inputs are unchanged. Skipping GitHub lookups.'
-            flags+=(--no-online)
-          fi
-          timeout --kill-after=5s 2m xargs -0 sh -c '
-            "$@" && exit 0
-            status=$?
-            if [ "$status" = 1 ] && [ "$GITHUB_REPOSITORY" != SocketDev/workflows ]; then
-              echo "::warning::Review the jactionlint policy findings above."
-              exit 0
-            fi
-            exit 255
-          ' _ jactionlint \
-            --config-file "$RUNNER_TEMP/jactionlint.yaml" --no-ignores \
-            --profile=default --shellcheck= "${flags[@]}" -- < "$RUNNER_TEMP/lint-files"
+        run: timeout --kill-after=5s 2m bash "$WORKFLOW_TOOLS/scripts/workflows/audit/jactionlint/check-policy.sh"
       # actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       - name: Read the pinned Node.js release
         if: >-
@@ -308,35 +283,7 @@ jobs:
         continue-on-error: true
         if: ${{ steps.plan.outputs.agentshield }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
-        run: |
-          if [[ "$GITHUB_REPOSITORY" != SocketDev/workflows ]]; then
-            node scripts/check-npm-lock.mts security-tools
-            npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
-          fi
-          # Isolate Claude inputs from unrelated package locks.
-          config="$RUNNER_TEMP/claude-config"
-          node scripts/project-claude-files.mts "$GITHUB_WORKSPACE/target" \
-            "$RUNNER_TEMP/claude-files" "$config"
-          # Evidence can include literal credentials. Only emit numeric counts.
-          # The pinned CLI may exit before a large pipe finishes flushing.
-          report=$(mktemp)
-          trap 'unlink "$report"' EXIT
-          scan() {
-            local status=0
-            security-tools/node_modules/.bin/agentshield scan --path "$1" --format json >"$report" 2>/dev/null || status=$?
-            jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
-                | select(all(.[]; type == "number"))' "$report" 2>/dev/null || return $?
-            if [[ "$status" != 2 ]]; then return "$status"; fi
-            python3.12 -I scripts/audit-baseline.py "$1" "$report" "$status"
-          }
-          outcome=0
-          scan "$config" || outcome=$?
-          # Keep guide baselines separate from findings in the imported rules.
-          if [[ -d "${config}-imports" ]]; then
-            echo 'Scanning imported AGENTS.md'
-            scan "${config}-imports" || outcome=$?
-          fi
-          exit "$outcome"
+        run: bash "$WORKFLOW_TOOLS/scripts/workflows/audit/agentshield/scan.sh"
       - name: Install SkillSpector
         if: ${{ steps.plan.outputs.skillspector && steps.skill_archive.outputs.ready != 'true' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
@@ -349,15 +296,7 @@ jobs:
           SOCKET_LIVE_OSV: ${{ vars.SOCKET_LIVE_OSV }}
           OTEL_SDK_DISABLED: 'true'
           LANGSMITH_TRACING: 'false'
-        run: |
-          status=0
-          timeout --kill-after=5s 15m "$RUNNER_TEMP/security-tools/bin/python" -I -B \
-            "$WORKFLOW_TOOLS/scripts/scan-skills.py" \
-            "$RUNNER_TEMP/skill-files" --parallel </dev/null || status=$?
-          if [[ "$status" == 124 ]]; then
-            echo '::error::SkillSpector exceeded the 15-minute scan limit.'
-          fi
-          exit "$status"
+        run: bash "$WORKFLOW_TOOLS/scripts/workflows/audit/skillspector/scan.sh"
       # Delay the failure so a finding in one scanner cannot skip the others.
       - name: Require successful scans
         if: >-
