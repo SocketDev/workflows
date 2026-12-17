@@ -48,7 +48,7 @@ async function lockPython(
       '--require-hashes',
       '--disable-pip-version-check',
       '-r',
-      path.join(repoRoot, '.config/uv-requirements.txt'),
+      path.join(repoRoot, 'security-tools/uv-requirements.txt'),
     ],
     cwd,
   )

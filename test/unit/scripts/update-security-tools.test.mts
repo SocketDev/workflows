@@ -8,9 +8,8 @@ import { temporaryRepo } from '../../helpers/repo.mts'
 
 async function fixture(pins: Record<string, string>) {
   const paths = await temporaryRepo()
-  await fs.mkdir(path.dirname(paths.manifest), { recursive: true })
-  await fs.writeFile(paths.manifest, JSON.stringify(pins))
   await fs.mkdir(paths.locks)
+  await fs.writeFile(paths.manifest, JSON.stringify(pins))
   return paths
 }
 
@@ -72,7 +71,9 @@ test('publishes npm files after integrity verification', async () => {
       install(cmd, args, cwd)
     }),
   ).rejects.toThrow('integrity mismatch')
-  expect(await fs.readdir(paths.locks)).toEqual([npmFiles.manifest])
+  expect((await fs.readdir(paths.locks)).sort()).toEqual(
+    [npmFiles.manifest, path.basename(paths.manifest)].sort(),
+  )
   await updateSecurityTools([name], paths, install)
   expect(readFileSync(path.join(paths.locks, npmFiles.lock), 'utf8')).toBe(lock)
   expect(
@@ -114,7 +115,7 @@ test('keeps existing locks when the next tool is too new', async () => {
   expect(await fs.readFile(pkg, 'utf8')).toBe(previous)
   expect(await fs.readFile(lock, 'utf8')).toBe('previous lock')
   expect((await fs.readdir(paths.locks)).sort()).toEqual(
-    Object.values(npmFiles).sort(),
+    [...Object.values(npmFiles), path.basename(paths.manifest)].sort(),
   )
 })
 

@@ -23,7 +23,7 @@ Tool errors still block a PR.
 Local lint settings and ignore comments do not change these checks
 for jactionlint or zizmor.
 
-A local scan gives clues. CI uses the [pinned tools](.config/security-tools.json)
+A local scan gives clues. CI uses the [pinned tools](security-tools/security-tools.json)
 and checks [known alerts](#ask-for-an-exception). A file edit can make
 an old alert block the PR again.
 
@@ -176,11 +176,11 @@ npm test
 
 ## Bump a scanner version
 
-1. Edit the version in [security-tools.json](.config/security-tools.json).
+1. Edit the version in [security-tools.json](security-tools/security-tools.json).
 2. Run `node scripts/update-security-tools.mts zizmor`. Replace `zizmor`
    with the tool you changed. For AgentShield, use `ecc-agentshield`.
 3. For AgentShield or SkillSpector, [pack the tool](#pack-a-tool).
-4. Run `npm test`. Commit the version file and the new files in
+4. Run `npm test`. Commit the version and lockfile changes in
    `security-tools/` together.
 
 Dependabot checks for GitHub Actions updates each week. Routine action
@@ -188,9 +188,9 @@ updates wait seven days. The repo also has Dependabot security updates
 turned on.
 
 For scanner bumps, AgentShield uses npm. Python 3.12 and pip install the
-resolver using [pinned hashes](.config/uv-requirements.txt). Packages and dependencies must
-be at least seven days old, even for security fixes. All tools must verify
-before locks change.
+resolver using [pinned hashes](security-tools/uv-requirements.txt). Packages
+and dependencies must be at least seven days old, even for security fixes.
+All tools must verify before locks change.
 
 ### Pack a tool
 
