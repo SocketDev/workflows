@@ -1,0 +1,28 @@
+{
+  "ecc-agentshield": {
+    "version": "1.6.0",
+    "archive": {
+      "lockSha256": "a3f212d065fd8de3d41030d2edbe9e4253b8e894173d74f2c47ca48fcd96b550",
+      "archiveSha256": "fd58e020832c346ade8f0abc78d580522d2fc3119c9247a13d757cd23c653d9e"
+    }
+  },
+  "jactionlint": {
+    "version": "2.7.0"
+  },
+  "skillspector": {
+    "version": "2.13.8",
+    "archive": {
+      "lockSha256": "0b26625119c5155c4e99481923bd57b4c9f7145566c507521a14dac5f4b7a508",
+      "patchSha256": "878e9f8ed4eb65406e9b02b3add67d7fdf58318c327429f27e34f4238ef12b2f",
+      "archiveSha256": "4290a03e301807af2dd3ea696b02312767d86144aa3c28f966f83ef625e054b1"
+    }
+  },
+  "zizmor": {
+    "version": "1.33.1",
+    "archive": {
+      "commit": "9c2ceb0e1fc21e88603e3af80f1e881e6d5b34bb",
+      "lockSha256": "a9951943961ce1b3008a25cbc0ac3defca47396dbc63bde0c7925473cd951150",
+      "archiveSha256": "f09e2b50726200defcc4cce08dacb687709a4b801461c72947879dedf2ca3fda"
+    }
+  }
+}

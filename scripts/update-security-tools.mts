@@ -179,7 +179,7 @@ export async function updateSecurityTools(
   execute = run,
   now = Date.now(),
 ) {
-  const manifest: Record<string, string> = JSON.parse(
+  const manifest: Record<string, { version: string }> = JSON.parse(
     await fs.readFile(paths.manifest, 'utf8'),
   )
   const supported = (name: string) =>
@@ -189,7 +189,7 @@ export async function updateSecurityTools(
     throw new Error(`Pass one or more tool names from ${manifestPath}.`)
   }
   for (const name of names) {
-    const version = manifest[name]
+    const version = manifest[name]?.version
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error(`Expected an exact version for ${name}.`)
     }
@@ -208,7 +208,7 @@ export async function updateSecurityTools(
         )
         await lockAgentShield(
           name,
-          manifest[name],
+          manifest[name].version,
           cutoff,
           cwd,
           staged,
@@ -216,7 +216,7 @@ export async function updateSecurityTools(
           source.overrides ?? {},
         )
       } else {
-        await lockPython(name, manifest[name], cutoff, cwd, staged, execute)
+        await lockPython(name, manifest[name].version, cutoff, cwd, staged, execute)
       }
     }
     // Publish only after every selected scanner has resolved and verified.

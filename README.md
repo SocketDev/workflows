@@ -23,7 +23,7 @@ Tool errors still block a PR.
 Local lint settings and ignore comments do not change these checks
 for jactionlint or zizmor.
 
-A local scan gives clues. CI uses the [pinned tools](security-tools/versions.json)
+A local scan gives clues. CI uses the [pinned tools](security-tools/manifest.json)
 and checks [known alerts](#ask-for-an-exception). A file edit can make
 an old alert block the PR again.
 
@@ -176,7 +176,11 @@ npm test
 
 ## Bump a scanner version
 
-1. Edit the version in [versions.json](security-tools/versions.json).
+The manifest keeps each scanner’s version and any GHCR archive metadata together.
+The npm and Python lockfiles carry the resolved upstream package URLs and
+integrity hashes.
+
+1. Edit the tool’s `version` in [manifest.json](security-tools/manifest.json).
 2. Run `node scripts/update-security-tools.mts zizmor`. Replace `zizmor`
    with the tool you changed. For AgentShield, use `ecc-agentshield`.
 3. For AgentShield or SkillSpector, [pack the tool](#pack-a-tool).
@@ -201,8 +205,9 @@ files without running code from the new Python packages.
 
 1. Run `export RUNNER_TEMP=$(mktemp -d)`.
 2. Run `bash scripts/agentshield/package.sh` or `bash scripts/skillspector/package.sh`.
-3. Copy the lock and archive hashes to `security-tools/<tool>-archive.json`.
-   For SkillSpector, also set `patchSha256` to the printed patch hash.
+3. Update the tool’s `archive` entry in `security-tools/manifest.json` with the
+   lock and archive hashes. For SkillSpector, also set `patchSha256` to the
+   printed patch hash.
    Repack it when the patch or Node.js compressor changes.
 
 On `master`, the [publish job](.github/workflows/publish-security-tools.yml)

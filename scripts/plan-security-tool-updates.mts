@@ -107,9 +107,10 @@ async function queryAdvisories(pins: Pin[]) {
 
 async function main(planFile: string) {
   const { manifest } = repoPaths()
-  const versions: Record<string, string> = JSON.parse(await fs.readFile(manifest, 'utf8'))
-  const pins = Object.entries(versions).map(([name, version]): Pin => {
-    if (!/^[a-z0-9][a-z0-9.-]*$/.test(name) || !stableVersion.test(version)) {
+  const tools: Record<string, { version: string }> = JSON.parse(await fs.readFile(manifest, 'utf8'))
+  const pins = Object.entries(tools).map(([name, tool]): Pin => {
+    const version = tool?.version
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(name) || typeof version !== 'string' || !stableVersion.test(version)) {
       throw new Error('Invalid scanner pin')
     }
     return { name, version, ecosystem: name === 'ecc-agentshield' ? 'npm' : 'PyPI' }
@@ -135,10 +136,10 @@ async function main(planFile: string) {
     offset += options.length
     if (!candidate) continue
     updates.push(pin.name)
-    versions[pin.name] = candidate.version
+    tools[pin.name].version = candidate.version
     notes.push(`- ${pin.name}: ${pin.version} → ${candidate.version}`)
   }
-  if (updates.length) await fs.writeFile(manifest, JSON.stringify(versions, null, 2) + '\n')
+  if (updates.length) await fs.writeFile(manifest, JSON.stringify(tools, null, 2) + '\n')
   await fs.writeFile(planFile, updates.join('\n') + (updates.length ? '\n' : ''))
   console.log(notes.join('\n') || 'No scanner updates or known advisories for the direct pins.')
 }

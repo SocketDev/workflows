@@ -13,7 +13,7 @@ test.each(['hit', 'missing', 'denied', 'rate-limit', 'invalid', 'wrong-digest', 
       const patch = 'scripts/skillspector/reuse-text-views.patch'
       mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
       writeFileSync(path.join(root, patch), 'edited')
-      for (const file of ['skillspector.txt', 'skillspector-archive.json']) {
+      for (const file of ['skillspector.txt', 'manifest.json']) {
         cpSync(path.join(repoRoot, 'security-tools', file), path.join(root, 'security-tools', file))
       }
     }
@@ -44,7 +44,7 @@ echo '{"layers":[{"digest":"sha256:'"$sha"'"}]}'
         GITHUB_ACTOR: 'test', GH_TOKEN: 'test', GITHUB_OUTPUT: output,
       },
     })
-    if (mode === 'changed-patch') expect(result.stderr).toContain('Refresh security-tools/skillspector-archive.json')
+    if (mode === 'changed-patch') expect(result.stderr).toContain('Refresh the SkillSpector patch hash in security-tools/manifest.json')
     const missing = mode === 'missing'
     expect(result.status, result.stderr).toBe(mode === 'hit' || missing ? 0 : 1)
     expect(existsSync(path.join(root, 'publish-agentshield'))).toBe(missing)

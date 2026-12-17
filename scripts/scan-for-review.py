@@ -42,7 +42,7 @@ def claude(work):
 
 
 def trigger(work, name):
-    pin = json.loads((scripts.parent / "security-tools/versions.json").read_bytes())["zizmor"]
+    pin = json.loads((scripts.parent / "security-tools/manifest.json").read_bytes())["zizmor"]["version"]
     scanner = work.parent / "linters/bin/zizmor"
     if subprocess.check_output([scanner, "--version"]).strip() != f"zizmor {pin}".encode():
         sys.exit(1)

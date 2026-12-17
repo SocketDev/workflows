@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
-import { repoRoot } from '../../../scripts/paths/repo.mts'
+import { repoPaths, repoRoot } from '../../../scripts/paths/repo.mts'
 import { temporaryRepo } from '../../helpers/repo.mts'
 
 const patch = 'scripts/skillspector/reuse-text-views.patch'
+const { manifest: repoManifest, locks: repoLocks } = repoPaths()
+const tools = JSON.parse(readFileSync(repoManifest, 'utf8'))
 
 function sha(bytes: Buffer | string) {
   return createHash('sha256').update(bytes).digest('hex')
@@ -14,26 +16,25 @@ function sha(bytes: Buffer | string) {
 
 test.each([
   ['skillspector', 'skillspector.txt'],
-  ['agentshield', 'package-lock.json'],
+  ['ecc-agentshield', 'package-lock.json'],
 ])('the GHCR pin matches the current %s lock', (tool, lock) => {
-  const locks = path.join(repoRoot, 'security-tools')
-  const pin = JSON.parse(readFileSync(path.join(locks, `${tool}-archive.json`), 'utf8'))
+  const pin = tools[tool].archive
   if (tool === 'skillspector') {
     expect(pin.patchSha256).toBe(sha(readFileSync(path.join(repoRoot, patch))))
   }
-  expect(pin.lockSha256).toBe(sha(readFileSync(path.join(locks, lock))))
+  expect(pin.lockSha256).toBe(sha(readFileSync(path.join(repoLocks, lock))))
 })
 
 test('a new PyPI lock retires the bulk build', async () => {
-  const { root, locks } = await temporaryRepo()
+  const { root, locks, manifest } = await temporaryRepo()
   mkdirSync(locks)
-  const pin = 'zizmor-archive.json'
   const select = path.join(repoRoot, 'scripts/zizmor/select.sh')
   const env = path.join(root, 'env')
   const lock = path.join(locks, 'zizmor.txt')
-  const original = readFileSync(path.join(repoRoot, 'security-tools', pin))
-  const pinData = JSON.parse(original.toString())
-  writeFileSync(path.join(locks, pin), JSON.stringify({ ...pinData, lockSha256: sha('old lock') }))
+  const pinData = tools.zizmor.archive
+  writeFileSync(manifest, JSON.stringify({
+    zizmor: { archive: { ...pinData, lockSha256: sha('old lock') } },
+  }))
   writeFileSync(lock, 'old lock')
   function selected() {
     writeFileSync(env, '')
@@ -49,7 +50,7 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
   test.each(['verified', 'forbidden', 'missing', 'corrupt', ...(tool === 'skillspector' ? ['changed-patch'] : [])])(
     'restores a %s archive',
     async (scenario) => {
-      const { root, locks } = await temporaryRepo()
+      const { root, locks, manifest } = await temporaryRepo()
       mkdirSync(locks)
       const temp = path.join(root, 'runner')
       mkdirSync(temp)
@@ -70,11 +71,15 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
         execFileSync('tar', ['--zstd', '-cf', blob, '-C', root, 'marker.py'])
       }
       writeFileSync(path.join(locks, tool === 'agentshield' ? 'package-lock.json' : `${tool}.txt`), 'wheel lock')
-      writeFileSync(path.join(locks, `${tool}-archive.json`), JSON.stringify({
-        commit: 'a'.repeat(40),
-        lockSha256: sha('wheel lock'),
-        patchSha256: sha('patch'),
-        archiveSha256: sha(readFileSync(blob)),
+      const key = tool === 'agentshield' ? 'ecc-agentshield' : tool
+      writeFileSync(manifest, JSON.stringify({
+        [key]: {
+          archive: {
+            lockSha256: sha('wheel lock'),
+            patchSha256: sha('patch'),
+            archiveSha256: sha(readFileSync(blob)),
+          },
+        },
       }))
       if (scenario === 'corrupt') writeFileSync(blob, 'bad bytes')
       writeFileSync(path.join(root, 'curl'), `#!/bin/bash
@@ -130,7 +135,7 @@ echo 200
 test.each(['cold', 'warm', 'missing', 'corrupt'])(
   'uses one anonymous pull token for uncached wheels (%s)',
   async (mode) => {
-    const { root, locks } = await temporaryRepo()
+    const { root, locks, manifest } = await temporaryRepo()
     const temp = path.join(root, 'temp')
     const wheels = path.join(temp, 'linter-wheels')
     mkdirSync(locks)
@@ -142,8 +147,8 @@ test.each(['cold', 'warm', 'missing', 'corrupt'])(
         `${tool}==1 --hash=sha256:${sha(tool)} # https://files.pythonhosted.org/packages/${name}\n`)
       if (mode === 'warm') writeFileSync(path.join(wheels, name), tool)
     }
-    writeFileSync(path.join(locks, 'zizmor-archive.json'), JSON.stringify({
-      lockSha256: sha('retired'),
+    writeFileSync(manifest, JSON.stringify({
+      zizmor: { archive: { lockSha256: sha('retired') } },
     }))
     writeFileSync(path.join(root, 'curl'), `#!/bin/bash
 set -eu
@@ -194,17 +199,22 @@ echo 200
 test.each(['verified', 'missing', 'corrupt'])(
   'publishes only a planned, verified archive (%s)',
   async (mode) => {
-    const { root, locks } = await temporaryRepo()
+    const { root, locks, manifest } = await temporaryRepo()
     mkdirSync(locks)
     mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
     writeFileSync(path.join(root, patch), readFileSync(path.join(repoRoot, patch)))
-    for (const name of ['skillspector.txt', 'skillspector-archive.json', 'zizmor.txt',
-      'zizmor-archive.json', 'jactionlint.txt', 'package-lock.json']) {
+    for (const name of ['skillspector.txt', 'zizmor.txt', 'jactionlint.txt', 'package-lock.json']) {
       writeFileSync(path.join(locks, name), readFileSync(path.join(repoRoot, 'security-tools', name)))
     }
-    writeFileSync(path.join(locks, 'agentshield-archive.json'), JSON.stringify({
-      lockSha256: sha(readFileSync(path.join(locks, 'package-lock.json'))),
-      archiveSha256: sha('agent'),
+    writeFileSync(manifest, JSON.stringify({
+      ...tools,
+      'ecc-agentshield': {
+        ...tools['ecc-agentshield'],
+        archive: {
+          lockSha256: sha(readFileSync(path.join(locks, 'package-lock.json'))),
+          archiveSha256: sha('agent'),
+        },
+      },
     }))
     writeFileSync(path.join(root, 'publish-agentshield'), '')
     writeFileSync(path.join(root, 'skillspector.tar.zst'), 'unplanned')

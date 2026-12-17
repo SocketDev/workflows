@@ -9,7 +9,10 @@ import { temporaryRepo } from '../../helpers/repo.mts'
 async function fixture(pins: Record<string, string>) {
   const paths = await temporaryRepo()
   await fs.mkdir(paths.locks)
-  await fs.writeFile(paths.manifest, JSON.stringify(pins))
+  const tools = Object.fromEntries(
+    Object.entries(pins).map(([name, version]) => [name, { version }]),
+  )
+  await fs.writeFile(paths.manifest, JSON.stringify(tools))
   return paths
 }
 
@@ -138,8 +141,8 @@ test('rejects unknown tools and non-exact pins', async () => {
 })
 
 const paths = repoPaths()
-const pins = JSON.parse(readFileSync(paths.manifest, 'utf8'))
-for (const [name, version] of Object.entries(pins)) {
+const tools: Record<string, { version: string }> = JSON.parse(readFileSync(paths.manifest, 'utf8'))
+for (const [name, { version }] of Object.entries(tools)) {
   test(`${name} matches its committed pin and integrity hashes`, () => {
     if (name === 'ecc-agentshield') {
       const pkg = JSON.parse(
