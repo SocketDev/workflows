@@ -36,6 +36,29 @@ an old alert block the PR again.
 Fix the cause and push the change. If a rule flags safe code,
 [ask for a review](#ask-for-an-exception).
 
+### Pass only the secrets a called workflow needs
+
+Declare the secrets the called workflow needs. Pass them by name from the
+caller. Store the values in GitHub settings.
+
+```yaml
+# .github/workflows/build.yml
+jobs:
+  publish:
+    uses: ./.github/workflows/publish.yml
+    secrets:
+      publish_credential: ${{ secrets.PUBLISH_CREDENTIAL }}
+```
+
+```yaml
+# .github/workflows/publish.yml
+on:
+  workflow_call:
+    secrets:
+      publish_credential:
+        required: true
+```
+
 ### Read the job log
 
 Try `gh run view RUN_ID --log-failed` in the repo. If it gives a 404,

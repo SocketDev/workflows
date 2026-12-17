@@ -137,6 +137,7 @@ test.each([
   ['deleted', 'push', '', false],
   ['added', '', 'push', false],
   ['shared input', 'push', 'push', false],
+  ['nested action', 'push', 'push', false],
 ] as const)('scopes online lookups for %s workflows', async (scenario, before, after, partial) => {
   const { root } = await temporaryRepo()
   const env = {
@@ -151,6 +152,8 @@ test.each([
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
   const changed = '.github/workflows/changed file.yml'
   const other = '.github/workflows/other.yml'
+  const nested = '.github/actions/outer/action.yml'
+  const leaf = '.github/actions/inner/action.yml'
   function commit(event: string) {
     if (event) writeFileSync(path.join(root, changed), `on: ${event}\n`)
     git('add', '.github')
@@ -160,7 +163,43 @@ test.each([
   git('init', '-q')
   mkdirSync(path.join(root, '.github/workflows'), { recursive: true })
   writeFileSync(path.join(root, other), 'on: push\n')
+  if (scenario === 'was shared' || scenario === 'now shared' || scenario === 'shared list') {
+    writeFileSync(path.join(root, other), `on: push
+jobs:
+  call:
+    uses: "./${changed}"
+`)
+  }
+  if (scenario === 'nested action') {
+    writeFileSync(path.join(root, other), `on: push
+jobs:
+  use-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/outer
+`)
+    for (const file of [nested, leaf]) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    }
+    writeFileSync(path.join(root, nested), `name: Outer
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/inner
+`)
+    writeFileSync(path.join(root, leaf), `name: Inner
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo before
+`)
+  }
   const base = commit(before)
+  if (scenario === 'nested action') {
+    const file = path.join(root, leaf)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('echo before', 'echo after'))
+  }
   if (scenario === 'all files changed') writeFileSync(path.join(root, other), 'on: pull_request\n')
   if (!after) git('rm', changed)
   if (scenario === 'shared input') writeFileSync(path.join(root, '.github/workflows/actions.lock'), '{}')
@@ -170,6 +209,9 @@ test.each([
   })
   const plan = readFileSync(env.GITHUB_OUTPUT, 'utf8')
   expect(plan).toContain('online=true')
+  if (scenario === 'nested action') {
+    expect(readFileSync(path.join(root, 'changed-lint-files'), 'utf8')).toBe(leaf + '\0')
+  }
   writeFileSync(path.join(root, 'jactionlint'), `#!/bin/bash
 echo "$*" >> "$RUNNER_TEMP/calls"
 if [[ "$*" == *--online=strict* ]]; then exit 3; fi
@@ -183,6 +225,11 @@ if [[ "$*" == *--online=strict* ]]; then exit 3; fi
   expect(calls).toHaveLength(partial ? 2 : 1)
   expect(calls[0]).toContain(other)
   expect(calls.at(-1)).toContain('--online=strict')
+  if (scenario === 'nested action') {
+    for (const file of [nested, leaf]) {
+      expect(calls[0]).toContain(file)
+    }
+  }
   if (partial) {
     expect(calls[0]).toContain('--no-online')
     expect(calls[0]).toContain(changed)
