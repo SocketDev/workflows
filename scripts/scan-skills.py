@@ -110,7 +110,11 @@ def scan_one(scan, manifest, output=None):
 def scan_skills(manifests):
     scan = load_scanner()
     policy = runpy.run_path(str(Path(__file__).with_name("audit-baseline.py")))
-    known = policy["baseline"]().get("skillspector")
+    saved = policy["baseline"]()
+    known = saved.get("skillspector")
+    # Results reviewed before full coverage was required. Review tools add no
+    # new entries, so each one drops off when its skill changes.
+    incomplete = saved.get("skillspector-incomplete")
     failure = None
     for name in manifests.read_bytes().split(b"\0"):
         if not name:
@@ -122,7 +126,7 @@ def scan_skills(manifests):
             failure = failure or 1
             continue
         print(f"Scanning skill {manifest!r}", file=sys.stderr, flush=True)
-        with tempfile.TemporaryDirectory() if known else nullcontext() as temp:
+        with tempfile.TemporaryDirectory() if known or incomplete else nullcontext() as temp:
             output = Path(temp) / "report.json" if temp else None
             status = scan_one(scan, manifest, output)
             if temp and status in (0, 1):
@@ -131,8 +135,12 @@ def scan_skills(manifests):
                     coverage = policy["validate_skill"](report)
                     if status == 0 and (report["issues"] or not coverage["is_complete"]):
                         raise ValueError("Inconsistent scan status")
-                    if (status == 1 and coverage["is_complete"] and report["issues"]
-                            and policy["skill_report"](manifest, report) in known):
+                    if coverage["is_complete"]:
+                        accepted = known if report["issues"] else None
+                    else:
+                        accepted = incomplete
+                    if (status == 1 and accepted
+                            and policy["skill_report"](manifest, report) in accepted):
                         print(f"Existing findings for {manifest!r}: {len(report['issues'])}, "
                               f"coverage: {coverage['status']}")
                         continue

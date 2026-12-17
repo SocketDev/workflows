@@ -135,10 +135,13 @@ def main():
 })
 
 test.each([
-  [true, true, 0],
-  [false, true, 1],
-  [true, false, 1],
-])('only honors saved skill findings with full coverage (%s, %s)', async (complete, hasIssue, status) => {
+  [true, true, 'skillspector', 0],
+  [false, true, 'skillspector', 1],
+  [true, false, 'skillspector', 1],
+  [false, true, 'skillspector-incomplete', 0],
+  [false, false, 'skillspector-incomplete', 0],
+  [true, true, 'skillspector-incomplete', 1],
+])('honors saved skill findings only from the list for their coverage (%s, %s, %s)', async (complete, hasIssue, list, status) => {
   const { root } = await temporaryRepo()
   const scripts = path.join(repoRoot, 'scripts')
   for (const file of ['scan-skills.py', 'audit-baseline.py']) {
@@ -172,14 +175,14 @@ report = {
 }
 key = policy["digest"](os.environ["GITHUB_REPOSITORY"].encode())
 fingerprint = policy["skill_report"]("demo/SKILL.md", report)
-Path("baselines", key + ".json").write_text(json.dumps({"skillspector": [fingerprint]}))
+Path("baselines", key + ".json").write_text(json.dumps({sys.argv[3]: [fingerprint]}))
 def scan(_scanner, _manifest, output):
     output.write_text(json.dumps(report))
     return 1
 scope = scanner["scan_skills"].__globals__
 scope.update(load_scanner=lambda: None, scan_one=scan)
 scanner["scan_skills"](Path("manifests"))
-`, String(complete), String(hasIssue)], {
+`, String(complete), String(hasIssue), list], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, GITHUB_REPOSITORY: 'example/repo' },
