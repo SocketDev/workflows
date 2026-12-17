@@ -12,7 +12,7 @@ export function repoPaths(root = repoRoot) {
     root,
     gitmodules: path.join(root, '.gitmodules'),
     upstream: path.join(root, 'upstream'),
-    manifest: path.join(locks, 'security-tools.json'),
+    manifest: path.join(locks, 'versions.json'),
     locks,
     pythonLock: (name: string) => path.join(locks, name + '.txt'),
   }

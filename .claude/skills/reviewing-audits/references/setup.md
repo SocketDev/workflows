@@ -29,5 +29,5 @@ git -C "$work/target" rev-parse HEAD
 ```
 
 The last line must match the full ID. If it differs, stop.
-Check that the tool versions in `security-tools/security-tools.json` match the job.
+Check that the tool versions in `security-tools/versions.json` match the job.
 Keep the folder private. It will hold the code and any scan reports.

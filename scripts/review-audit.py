@@ -62,7 +62,7 @@ def skill_hash(work, manifest):
         sys.exit("The scan missed part of the skill. Check the gaps in the private report first.")
     if not report["issues"]:
         sys.exit("No alerts found. Check that you chose the same skill and commit as the job.")
-    pins = json.loads((scripts.parent / "security-tools/security-tools.json").read_bytes())
+    pins = json.loads((scripts.parent / "security-tools/versions.json").read_bytes())
     if (report["metadata"]["skillspector_version"] != pins["skillspector"]
             or report["skill"]["origin"]["source"] != os.path.dirname("./" + manifest)):
         sys.exit("Scan the same skill again with the pinned tool.")
@@ -134,7 +134,7 @@ def main():
         sys.exit("Use the original reports folder.")
     if args.tool == "trigger":
         pair, report_hash = trigger_result(reports, repo, args.file)
-        pin = json.loads((scripts.parent / "security-tools/security-tools.json").read_bytes())["zizmor"]
+        pin = json.loads((scripts.parent / "security-tools/versions.json").read_bytes())["zizmor"]
         entries = [pair, report_hash, pin]
     elif args.tool == "skill":
         entries = {"skillspector": [skill_hash(reports, args.file)]}

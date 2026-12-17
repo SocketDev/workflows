@@ -147,7 +147,7 @@ jobs:
           branch="bot/scanner-updates/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           title='chore(deps): update scanner pins'
           files=(
-            security-tools/security-tools.json
+            security-tools/versions.json
             security-tools/{jactionlint,skillspector,zizmor}.txt
             security-tools/package{,-lock}.json
             security-tools/{agentshield,skillspector}-archive.json

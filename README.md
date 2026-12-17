@@ -23,7 +23,7 @@ Tool errors still block a PR.
 Local lint settings and ignore comments do not change these checks
 for jactionlint or zizmor.
 
-A local scan gives clues. CI uses the [pinned tools](security-tools/security-tools.json)
+A local scan gives clues. CI uses the [pinned tools](security-tools/versions.json)
 and checks [known alerts](#ask-for-an-exception). A file edit can make
 an old alert block the PR again.
 
@@ -176,7 +176,7 @@ npm test
 
 ## Bump a scanner version
 
-1. Edit the version in [security-tools.json](security-tools/security-tools.json).
+1. Edit the version in [versions.json](security-tools/versions.json).
 2. Run `node scripts/update-security-tools.mts zizmor`. Replace `zizmor`
    with the tool you changed. For AgentShield, use `ecc-agentshield`.
 3. For AgentShield or SkillSpector, [pack the tool](#pack-a-tool).
