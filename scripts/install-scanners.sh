@@ -11,7 +11,7 @@ fi
 wheels="$RUNNER_TEMP/$group"
 requirements=()
 for tool in "$@"; do
-  requirements+=(-r "security-tools/$tool.txt")
+  requirements+=(-r ".config/security-tools/$tool.txt")
 done
 
 # Validate the complete lock before curl or pip can act on any entry.

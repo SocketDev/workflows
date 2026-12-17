@@ -16,7 +16,7 @@ test.each(['cold', 'warm'])(
   'installs pinned wheels with a %s cache',
   async (mode) => {
     const { root, locks } = await temporaryRepo()
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     const url = 'https://files.pythonhosted.org/packages/example.whl'
     writeFileSync(
       path.join(locks, 'skillspector.txt'),
@@ -75,7 +75,7 @@ test.each(['native', 'dependency', 'layout', 'hash'])(
     const bin = path.join(root, 'linters/bin')
     const name = 'jactionlint-1.0.0-py3-none-any.whl'
     const wheel = path.join(wheels, name)
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     mkdirSync(wheels)
     execFileSync('python3.12', [
       '-I',
@@ -165,7 +165,7 @@ test.each([
   'rejects an unpinned wheel requirement before download: %s',
   async (requirement) => {
     const { root, locks } = await temporaryRepo()
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     writeFileSync(
       path.join(locks, 'skillspector.txt'),
       `${requirement} --hash=sha256:${'a'.repeat(64)} # https://files.pythonhosted.org/packages/skillspector-1-py3-none-any.whl\n`,

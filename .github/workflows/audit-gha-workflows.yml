@@ -135,7 +135,7 @@ jobs:
           git -C "$tools" config remote.origin.url "$source"
           if [[ "$GITHUB_REPOSITORY" != 'SocketDev/workflows' ]]; then
             git -C "$tools" sparse-checkout set --no-cone \
-              '/.config/runtimes.json' '/approved-workflows/' '/scripts/' '/security-tools/'
+              '/.config/runtimes.json' '/approved-workflows/' '/scripts/' '/.config/security-tools/'
           fi
           git -C "$tools" fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git -C "$tools" checkout --quiet --detach "$WORKFLOW_SHA"
@@ -295,9 +295,9 @@ jobs:
         run: |
           node scripts/check-npm-lock.mts .
           npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/check-npm-lock.mts security-tools
-          npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
-          export AGENTSHIELD_BIN="$PWD/security-tools/node_modules/.bin/agentshield"
+          node scripts/check-npm-lock.mts .config/security-tools/agentshield
+          npm ci --prefix .config/security-tools/agentshield --ignore-scripts --no-audit --no-fund
+          export AGENTSHIELD_BIN="$PWD/.config/security-tools/agentshield/node_modules/.bin/agentshield"
           npm test
       - name: Scan Claude configuration
         id: claude

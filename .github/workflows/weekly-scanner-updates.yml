@@ -55,7 +55,7 @@ jobs:
           node scripts/update-security-tools.mts "${scanners[@]}"
           linters=()
           for tool in jactionlint zizmor; do
-            if ! git diff --quiet -- "security-tools/$tool.txt"; then
+            if ! git diff --quiet -- ".config/security-tools/$tool.txt"; then
               linters+=("$tool")
             fi
           done
@@ -66,7 +66,7 @@ jobs:
             done
           fi
           refresh_archive() {
-            local tool=$1 lock=$2 archive=$3 manifest="security-tools/$1-archive.json"
+            local tool=$1 key=$2 lock=$3 archive=$4 manifest=.config/security-tools/manifest.json
             local lock_hash archive_hash patch_hash=
             git diff --quiet -- "$lock" && return 0
             bash "scripts/$tool/package.sh"
@@ -75,15 +75,18 @@ jobs:
             if [[ "$tool" == skillspector ]]; then
               patch_hash=$(sha256sum scripts/skillspector/reuse-text-views.patch)
             fi
-            jq --arg lock "${lock_hash%% *}" --arg archive "${archive_hash%% *}" \
+            jq -e --arg key "$key" --arg lock "${lock_hash%% *}" --arg archive "${archive_hash%% *}" \
               --arg patch "${patch_hash%% *}" '
-              .lockSha256 = $lock | .archiveSha256 = $archive |
-              if $patch != "" then .patchSha256 = $patch else . end
+              select(.[$key].version | type == "string") |
+              .[$key].archive |= (
+                .lockSha256 = $lock | .archiveSha256 = $archive |
+                if $patch != "" then .patchSha256 = $patch else . end
+              )
             ' "$manifest" > "$RUNNER_TEMP/manifest.json"
             mv "$RUNNER_TEMP/manifest.json" "$manifest"
           }
-          refresh_archive agentshield security-tools/package-lock.json agentshield.tar.gz
-          refresh_archive skillspector security-tools/skillspector.txt skillspector.tar.zst
+          refresh_archive agentshield ecc-agentshield .config/security-tools/agentshield/package-lock.json agentshield.tar.gz
+          refresh_archive skillspector skillspector .config/security-tools/skillspector.txt skillspector.tar.zst
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Mint enterprise PR bot token
         id: bot
@@ -147,10 +150,9 @@ jobs:
           branch="bot/scanner-updates/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           title='chore(deps): update scanner pins'
           files=(
-            .config/security-tools.json
-            security-tools/{jactionlint,skillspector,zizmor}.txt
-            security-tools/package{,-lock}.json
-            security-tools/{agentshield,skillspector}-archive.json
+            .config/security-tools/manifest.json
+            .config/security-tools/{jactionlint,skillspector,zizmor}.txt
+            .config/security-tools/agentshield/package{,-lock}.json
           )
           attachments="$RUNNER_TEMP/commit-additions.jsonl"
           : > "$attachments"

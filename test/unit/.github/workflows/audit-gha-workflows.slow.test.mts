@@ -91,8 +91,8 @@ async function runner(
     'scripts/workflows/audit/agentshield/scan.sh',
     'scripts/workflows/audit/jactionlint/check-policy.sh',
     'scripts/workflows/audit/skillspector/scan.sh',
-    'security-tools/package.json',
-    'security-tools/package-lock.json',
+    '.config/security-tools/agentshield/package.json',
+    '.config/security-tools/agentshield/package-lock.json',
   ]
   const workflowSha = remote('workflows', {
     ...Object.fromEntries(
@@ -103,9 +103,9 @@ async function runner(
     ),
     'docs/unused.md': 'tool documentation',
     'skills/sample/SKILL.md': 'Sample workflow skill',
-    'security-tools/jactionlint.txt': pin,
-    'security-tools/zizmor.txt': pin,
-    'security-tools/skillspector.txt': pin,
+    '.config/security-tools/jactionlint.txt': pin,
+    '.config/security-tools/zizmor.txt': pin,
+    '.config/security-tools/skillspector.txt': pin,
   })
   const calls = path.join(root, 'calls')
   mkdirSync(calls)
@@ -169,7 +169,7 @@ async function runner(
   Object.assign(env, readAssignments(env.GITHUB_ENV))
   file(
     env.WORKFLOW_TOOLS,
-    'security-tools/node_modules/.bin/agentshield',
+    '.config/security-tools/agentshield/node_modules/.bin/agentshield',
     recorder + `\necho '{"summary":{"filesScanned":1,"totalFindings":0,"critical":0,"high":0,"medium":0,"low":0,"info":0}}'`,
     0o755,
   )
@@ -235,7 +235,7 @@ test.each([
   const source = sameRevision && !blobless ? target : upstream
   expect(git(tools, 'config', '--get', 'remote.origin.url')).toBe(source)
   expect(git(tools, 'rev-parse', 'HEAD')).toBe(workflowSha)
-  expect(readFileSync(path.join(tools, 'security-tools/skillspector.txt'), 'utf8')).toContain('tool==1')
+  expect(readFileSync(path.join(tools, '.config/security-tools/skillspector.txt'), 'utf8')).toContain('tool==1')
   if (blobless) {
     expect(existsSync(path.join(target, 'skills/sample/SKILL.md'))).toBe(false)
     expect(git(target, 'rev-list', '--objects', '--missing=print', 'HEAD')).toMatch(/^\?/m)
@@ -252,7 +252,7 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     ),
     'CLAUDE.md': 'Repository instructions',
     'skills/sample skill/SKILL.md': 'Sample skill',
-    'security-tools/skillspector.txt': 'consumer file',
+    '.config/security-tools/skillspector.txt': 'consumer file',
   })
   const workspace = path.join(env.GITHUB_WORKSPACE, 'target')
   const skillRoot = path.join(env.GITHUB_WORKSPACE, 'skill-job/target')
@@ -282,12 +282,12 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     expect(git(dir, 'for-each-ref', '--format=%(refname)')).toBe('')
   }
   expect(existsSync(path.join(tools, 'docs/unused.md'))).toBe(false)
-  expect(existsSync(path.join(workspace, 'security-tools/skillspector.txt'))).toBe(true)
+  expect(existsSync(path.join(workspace, '.config/security-tools/skillspector.txt'))).toBe(true)
   expect(git(workspace, 'config', '--local', '--list')).not.toMatch(
     /extraheader|fixture:/i,
   )
   expect(
-    readFileSync(path.join(tools, 'security-tools/skillspector.txt'), 'utf8'),
+    readFileSync(path.join(tools, '.config/security-tools/skillspector.txt'), 'utf8'),
   ).toContain('tool==1')
   const args = scan()
   expect(args('python3.12')).toEqual(
@@ -297,7 +297,7 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
       'scripts/scanner_wheels.py',
       'zizmor',
       'jactionlint',
-      'security-tools/skillspector.txt',
+      '.config/security-tools/skillspector.txt',
     ]),
   )
   const workflow = '.github/workflows/build.yml'
@@ -410,7 +410,7 @@ test('AgentShield reports counts without leaking evidence or masking failure', a
   const token = 'synthetic-credential'
   const counts = { filesScanned: 1, totalFindings: 1, critical: 1, high: 0, medium: 0, low: 0, info: 0 }
   const report = JSON.stringify({ summary: counts, evidence: token })
-  file(root, 'security-tools/node_modules/.bin/agentshield',
+  file(root, '.config/security-tools/agentshield/node_modules/.bin/agentshield',
     `#!/bin/sh\necho '${report}'\necho '${token}' >&2\nexit 12\n`, 0o755)
   const result = runAgentShield(root)
   expect(result.status).toBe(12)
@@ -430,7 +430,7 @@ test.each([0, 2])('the import scan keeps its own exit status (%s)', async import
     'printf \'{"summary":{"filesScanned":1,"totalFindings":1,"critical":%s,"high":0,"medium":0,"low":0,"info":0}}\\n\' "$critical"',
     'exit "$status"',
   ].join('\n')
-  file(root, 'security-tools/node_modules/.bin/agentshield', scanner, 0o755)
+  file(root, '.config/security-tools/agentshield/node_modules/.bin/agentshield', scanner, 0o755)
   file(root, 'bin/python3.12', '#!/bin/sh\ncase "$3" in *-imports) exit 2;; esac\n', 0o755)
   const result = runAgentShield(root)
   expect(result.status).toBe(importStatus)

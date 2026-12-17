@@ -48,7 +48,7 @@ async function lockPython(
       '--require-hashes',
       '--disable-pip-version-check',
       '-r',
-      path.join(repoRoot, '.config/uv-requirements.txt'),
+      path.join(repoRoot, '.config/security-tools/uv-requirements.txt'),
     ],
     cwd,
   )
@@ -168,8 +168,9 @@ async function lockAgentShield(
   // Verify the tarballs before copying either file into the repository.
   checkNpmLock(cwd)
   execute('npm', ['ci', ...flags], cwd)
+  await fs.mkdir(paths.agentshield)
   for (const file of Object.values(npmFiles)) {
-    await fs.copyFile(path.join(cwd, file), path.join(paths.locks, file))
+    await fs.copyFile(path.join(cwd, file), path.join(paths.agentshield, file))
   }
 }
 
@@ -179,7 +180,7 @@ export async function updateSecurityTools(
   execute = run,
   now = Date.now(),
 ) {
-  const manifest: Record<string, string> = JSON.parse(
+  const manifest: Record<string, { version: string }> = JSON.parse(
     await fs.readFile(paths.manifest, 'utf8'),
   )
   const supported = (name: string) =>
@@ -189,7 +190,7 @@ export async function updateSecurityTools(
     throw new Error(`Pass one or more tool names from ${manifestPath}.`)
   }
   for (const name of names) {
-    const version = manifest[name]
+    const version = manifest[name]?.version
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error(`Expected an exact version for ${name}.`)
     }
@@ -198,17 +199,18 @@ export async function updateSecurityTools(
   const cutoff = new Date(now - releaseAgeMs).toISOString()
   const staging = await fs.mkdtemp(path.join(paths.locks, '.update-'))
   const staged = repoPaths(staging)
+  const selected = new Set(names)
   try {
-    await fs.mkdir(staged.locks)
-    for (const name of new Set(names)) {
+    await fs.mkdir(staged.locks, { recursive: true })
+    for (const name of selected) {
       const cwd = await fs.mkdtemp(path.join(staging, 'tool-'))
       if (name === 'ecc-agentshield') {
         const source = JSON.parse(
-          await fs.readFile(path.join(paths.locks, npmFiles.manifest), 'utf8'),
+          await fs.readFile(path.join(paths.agentshield, npmFiles.manifest), 'utf8'),
         )
         await lockAgentShield(
           name,
-          manifest[name],
+          manifest[name].version,
           cutoff,
           cwd,
           staged,
@@ -216,13 +218,18 @@ export async function updateSecurityTools(
           source.overrides ?? {},
         )
       } else {
-        await lockPython(name, manifest[name], cutoff, cwd, staged, execute)
+        await lockPython(name, manifest[name].version, cutoff, cwd, staged, execute)
       }
     }
     // Publish only after every selected scanner has resolved and verified.
-    for (const file of await fs.readdir(staged.locks)) {
-      const dest = path.join(paths.locks, file)
-      await fs.rename(path.join(staged.locks, file), dest)
+    for (const name of selected) {
+      if (name === 'ecc-agentshield') {
+        for (const file of Object.values(npmFiles)) {
+          await fs.rename(path.join(staged.agentshield, file), path.join(paths.agentshield, file))
+        }
+      } else {
+        await fs.rename(staged.pythonLock(name), paths.pythonLock(name))
+      }
     }
   } finally {
     await fs.rm(staging, { recursive: true, force: true })

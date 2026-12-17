@@ -98,7 +98,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "--archive":
         # A native linter ships as one already compressed, hash-pinned wheel.
         tool = sys.argv[2]
-        wheels = locked_wheels(Path("security-tools"), tool)
+        wheels = locked_wheels(Path(".config/security-tools"), tool)
         # Only mirror the scanner. pip still installs any locked dependencies.
         primary = [wheel for wheel in wheels.values() if wheel.name == tool]
         if tool not in LINTERS or len(primary) != 1:
@@ -107,10 +107,10 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1] == "--urls":
         for tool in sys.argv[2:]:
-            for wheel in locked_wheels(Path("security-tools"), tool).values():
+            for wheel in locked_wheels(Path(".config/security-tools"), tool).values():
                 print(wheel.url)
         sys.exit(0)
     wheel_dir, bin_dir, *linters = sys.argv[1:]
     # Exit 3 selects the standard installer. Verification errors fail the job.
-    sys.exit(0 if install_native(Path("security-tools"), Path(wheel_dir),
+    sys.exit(0 if install_native(Path(".config/security-tools"), Path(wheel_dir),
                                  Path(bin_dir), linters) else 3)

@@ -31,7 +31,7 @@ def claude(work):
     config = work / "config"
     subprocess.run(["node", scripts / "project-claude-files.mts", Path.cwd(), files, config],
                    cwd=scripts.parent, check=True)
-    scanner = scripts.parent / "security-tools/node_modules/.bin/agentshield"
+    scanner = scripts.parent / ".config/security-tools/agentshield/node_modules/.bin/agentshield"
     for folder in (config, work / "config-imports"):
         if folder.is_dir():
             with folder.with_suffix(".json").open("xb") as stream:
@@ -42,7 +42,7 @@ def claude(work):
 
 
 def trigger(work, name):
-    pin = json.loads((scripts.parent / ".config/security-tools.json").read_bytes())["zizmor"]
+    pin = json.loads((scripts.parent / ".config/security-tools/manifest.json").read_bytes())["zizmor"]["version"]
     scanner = work.parent / "linters/bin/zizmor"
     if subprocess.check_output([scanner, "--version"]).strip() != f"zizmor {pin}".encode():
         sys.exit(1)

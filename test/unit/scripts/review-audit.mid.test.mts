@@ -17,8 +17,8 @@ async function fixture() {
   const tools = path.join(root, 'scripts')
   const script = path.join(tools, 'review-audit.py')
   mkdirSync(tools)
-  mkdirSync(path.join(root, '.config'))
-  for (const name of ['scripts/review-audit.py', 'scripts/audit-baseline.py', '.config/security-tools.json']) {
+  mkdirSync(path.join(root, '.config/security-tools'), { recursive: true })
+  for (const name of ['scripts/review-audit.py', 'scripts/audit-baseline.py', '.config/security-tools/manifest.json']) {
     copyFileSync(path.join(repoRoot, name), path.join(root, name))
   }
   // Supply scanner output at the worker boundary, including private console data.
@@ -31,7 +31,7 @@ reports = Path(sys.argv[1])
 shutil.copytree(reports.parent / "fixture", reports, dirs_exist_ok=True)
 `)
   mkdirSync(path.join(root, 'linters/bin'), { recursive: true })
-  const pin = JSON.parse(readFileSync(path.join(root, '.config/security-tools.json'), 'utf8')).zizmor
+  const pin = JSON.parse(readFileSync(path.join(root, '.config/security-tools/manifest.json'), 'utf8')).zizmor.version
   writeFileSync(path.join(root, 'linters/bin/zizmor'), `#!/bin/bash
 work="$(dirname "$0")/../.."
 if [[ "$*" == --version ]]; then
@@ -92,9 +92,9 @@ test('only prints the trigger pair for the exact tracked workflow', async () => 
   expect(result.status, result.stderr).toBe(0)
   expect(result.stdout).toContain(hash(repo + '\0' + file))
   expect(result.stdout).toContain(hash(secret))
-  const pinFile = path.join(root, '.config/security-tools.json')
+  const pinFile = path.join(root, '.config/security-tools/manifest.json')
   const pins = JSON.parse(readFileSync(pinFile, 'utf8'))
-  writeFileSync(pinFile, JSON.stringify({ ...pins, zizmor: '0.0.0' }))
+  writeFileSync(pinFile, JSON.stringify({ ...pins, zizmor: { ...pins.zizmor, version: '0.0.0' } }))
   expect(run('trigger', file).status).not.toBe(0)
   writeFileSync(pinFile, JSON.stringify(pins))
   for (const name of ['.github/workflows/link.yml', '../outside.yml', 'SKILL.md']) {
@@ -143,10 +143,10 @@ test('only offers a skill hash for a complete report with alerts', async () => {
   const { root, run, scan } = await fixture()
   const name = 'demo/SKILL.md'
   mkdirSync(path.join(root, 'fixture'))
-  const pins = JSON.parse(readFileSync(path.join(repoRoot, '.config/security-tools.json'), 'utf8'))
+  const pins = JSON.parse(readFileSync(path.join(repoRoot, '.config/security-tools/manifest.json'), 'utf8'))
   const data = {
     skill: { origin: { source: './demo' } },
-    metadata: { skillspector_version: pins.skillspector },
+    metadata: { skillspector_version: pins.skillspector.version },
     execution_successful: true,
     issues: [{ category: 'example', severity: 'high', finding: secret, match_fingerprint: null, occurrences: [] }],
     analysis_completeness: { execution_successful: true, is_complete: true, status: 'complete', limitations: [] },
