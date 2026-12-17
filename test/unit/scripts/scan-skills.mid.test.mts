@@ -134,6 +134,64 @@ def main():
   )
 })
 
+test.each([
+  [true, true, 0],
+  [false, true, 1],
+  [true, false, 1],
+])('only honors saved skill findings with full coverage (%s, %s)', async (complete, hasIssue, status) => {
+  const { root } = await temporaryRepo()
+  const scripts = path.join(repoRoot, 'scripts')
+  for (const file of ['scan-skills.py', 'audit-baseline.py']) {
+    await fs.copyFile(path.join(scripts, file), path.join(root, file))
+  }
+  await fs.mkdir(path.join(root, 'demo'))
+  await fs.writeFile(path.join(root, 'demo/SKILL.md'), 'example')
+  await fs.writeFile(path.join(root, 'manifests'), 'demo/SKILL.md\0')
+  await fs.mkdir(path.join(root, 'baselines'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root })
+  git('init', '-q')
+  git('add', 'demo/SKILL.md')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture', '--no-gpg-sign')
+
+  const result = spawnSync('python3.12', ['-I', '-c', `
+import json, os, runpy, sys
+from pathlib import Path
+policy = runpy.run_path("audit-baseline.py")
+scanner = runpy.run_path("scan-skills.py")
+report = {
+    "execution_successful": True,
+    "issues": [{
+        "category": "test", "severity": "high", "finding": "sample",
+        "match_fingerprint": None, "occurrences": [],
+    }] if sys.argv[2] == "true" else [],
+    "analysis_completeness": {
+        "execution_successful": True, "is_complete": sys.argv[1] == "true",
+        "status": "complete" if sys.argv[1] == "true" else "partial",
+        "limitations": [],
+    },
+}
+key = policy["digest"](os.environ["GITHUB_REPOSITORY"].encode())
+fingerprint = policy["skill_report"]("demo/SKILL.md", report)
+Path("baselines", key + ".json").write_text(json.dumps({"skillspector": [fingerprint]}))
+def scan(_scanner, _manifest, output):
+    output.write_text(json.dumps(report))
+    return 1
+scope = scanner["scan_skills"].__globals__
+scope.update(load_scanner=lambda: None, scan_one=scan)
+scanner["scan_skills"](Path("manifests"))
+`, String(complete), String(hasIssue)], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_REPOSITORY: 'example/repo' },
+  })
+  expect(result.status, result.stderr).toBe(status)
+  if (status) {
+    expect(result.stderr).toContain('Review new or changed findings')
+  } else {
+    expect(result.stdout).toContain('Existing findings')
+  }
+})
+
 test('two workers cover every skill and propagate a failed shard', async () => {
   const { root } = await temporaryRepo()
   const sizes = [['small', 1], ['large', 1000], ['other large', 900]] as const

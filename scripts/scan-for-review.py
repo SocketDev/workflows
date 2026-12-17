@@ -1,5 +1,6 @@
 """Private scan worker for review-audit.py. Run from the checked commit."""
 
+import json
 import os
 import runpy
 import subprocess
@@ -40,10 +41,27 @@ def claude(work):
                 sys.exit(1)
 
 
+def trigger(work, name):
+    pin = json.loads((scripts.parent / ".config/security-tools.json").read_bytes())["zizmor"]
+    scanner = work.parent / "linters/bin/zizmor"
+    if subprocess.check_output([scanner, "--version"]).strip() != f"zizmor {pin}".encode():
+        sys.exit(1)
+    with (work / "trigger.json").open("xb") as stream:
+        result = subprocess.run([
+            scanner, "--offline", "--no-config", "--no-ignores",
+            "--min-severity", "medium", "--format", "json-v1", "--", name,
+        ], stdout=stream)
+    if result.returncode not in (13, 14) and (
+            result.returncode != 0 or json.loads((work / "trigger.json").read_bytes()) != []):
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     work = Path(sys.argv[1])
     if sys.argv[2] == "skill":
         skill(work, sys.argv[3])
+    elif sys.argv[2] == "trigger":
+        trigger(work, sys.argv[3])
     elif sys.argv[2] == "claude":
         claude(work)
     else:

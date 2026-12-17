@@ -30,6 +30,23 @@ print("${secret}", file=sys.stderr)
 reports = Path(sys.argv[1])
 shutil.copytree(reports.parent / "fixture", reports, dirs_exist_ok=True)
 `)
+  mkdirSync(path.join(root, 'linters/bin'), { recursive: true })
+  const pin = JSON.parse(readFileSync(path.join(root, '.config/security-tools.json'), 'utf8')).zizmor
+  writeFileSync(path.join(root, 'linters/bin/zizmor'), `#!/bin/bash
+work="$(dirname "$0")/../.."
+if [[ "$*" == --version ]]; then
+  printf 'zizmor %s\\n' "${pin}"
+  exit 0
+fi
+if [[ "$*" != "--offline --no-config --no-ignores --min-severity medium --format json-v1 -- ${file}" ]]; then
+  exit 2
+fi
+cat "$work/fixture/trigger.json"
+if [[ -f "$work/fixture/status" ]]; then
+  exit "$(cat "$work/fixture/status")"
+fi
+exit 14
+`, { mode: 0o755 })
   mkdirSync(path.join(target, '.github/workflows'), { recursive: true })
   writeFileSync(path.join(target, file), secret)
   writeFileSync(path.join(target, 'CLAUDE.md'), secret)
@@ -42,6 +59,9 @@ shutil.copytree(reports.parent / "fixture", reports, dirs_exist_ok=True)
   git('-c', 'user.name=example', '-c', 'user.email=test@example.org', 'commit', '-qm', 'test', '--no-gpg-sign')
   const sha = git('rev-parse', 'HEAD').trim()
   function run(...args: string[]) {
+    if (args[0] === 'trigger') {
+      copyFileSync(path.join(repoRoot, 'scripts/scan-for-review.py'), path.join(tools, 'scan-for-review.py'))
+    }
     const result = spawnSync('python3.12', ['-I', script, root, repo, sha, ...args], { encoding: 'utf8' })
     expect(result.stdout + result.stderr).not.toContain(secret)
     expect(result.stdout + result.stderr).not.toContain(repo)
@@ -56,16 +76,67 @@ shutil.copytree(reports.parent / "fixture", reports, dirs_exist_ok=True)
 }
 
 test('only prints the trigger pair for the exact tracked workflow', async () => {
-  const { target, run } = await fixture()
+  const { root, target, run, scan } = await fixture()
+  expect(run('trigger', file).status).not.toBe(0)
+  const report = [{
+    ident: 'dangerous-triggers',
+    locations: [{
+      symbolic: { kind: 'Primary', key: { Local: { verbatim_path: file } } },
+    }],
+  }]
+  const scannerFixture = path.join(root, 'fixture/trigger.json')
+  mkdirSync(path.dirname(scannerFixture))
+  writeFileSync(scannerFixture, JSON.stringify(report))
+  scan('trigger', file)
   const result = run('trigger', file)
   expect(result.status, result.stderr).toBe(0)
   expect(result.stdout).toContain(hash(repo + '\0' + file))
   expect(result.stdout).toContain(hash(secret))
+  const pinFile = path.join(root, '.config/security-tools.json')
+  const pins = JSON.parse(readFileSync(pinFile, 'utf8'))
+  writeFileSync(pinFile, JSON.stringify({ ...pins, zizmor: '0.0.0' }))
+  expect(run('trigger', file).status).not.toBe(0)
+  writeFileSync(pinFile, JSON.stringify(pins))
   for (const name of ['.github/workflows/link.yml', '../outside.yml', 'SKILL.md']) {
     expect(run('trigger', name).status).not.toBe(0)
   }
+  writeFileSync(path.join(root, 'reports/trigger.json'), JSON.stringify([...report, ...report]))
+  expect(run('trigger', file).status).not.toBe(0)
+  writeFileSync(path.join(root, 'reports/trigger.json'), JSON.stringify(report))
   writeFileSync(path.join(target, file), 'different')
   expect(run('trigger', file).status).not.toBe(0)
+})
+
+test.each([
+  [[]],
+  [[{ ident: 'unrelated-rule' }]],
+  [[{
+    ident: 'dangerous-triggers',
+    locations: [{
+      symbolic: { kind: 'Primary', key: { Local: { verbatim_path: '.github/workflows/other.yml' } } },
+    }],
+  }]],
+])('refuses a trigger scan without the requested finding (%j)', async (report) => {
+  const { root, run } = await fixture()
+  mkdirSync(path.join(root, 'fixture'))
+  writeFileSync(path.join(root, 'fixture/trigger.json'), JSON.stringify(report))
+  const result = run('trigger', file, '--scan')
+  expect(result.status).not.toBe(0)
+  expect(result.stdout).toBe('')
+  expect(result.stderr).toContain('No dangerous-triggers finding')
+})
+
+test.each([0, 2])('rejects trigger findings paired with exit status %s', async status => {
+  const { root, run } = await fixture()
+  mkdirSync(path.join(root, 'fixture'))
+  writeFileSync(path.join(root, 'fixture/trigger.json'), JSON.stringify([{
+    ident: 'dangerous-triggers',
+    locations: [{ symbolic: { kind: 'Primary', key: { Local: { verbatim_path: file } } } }],
+  }]))
+  writeFileSync(path.join(root, 'fixture/status'), String(status))
+  const result = run('trigger', file, '--scan')
+  expect(result.status).not.toBe(0)
+  expect(result.stdout).toBe('')
 })
 
 test('only offers a skill hash for a complete report with alerts', async () => {
