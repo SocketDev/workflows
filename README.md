@@ -102,6 +102,10 @@ If the code is safe and the same alert keeps coming back, ask us to review it.
 We can save a hash, a short code that only matches what we checked.
 The scan still runs.
 
+SkillSpector needs a full scan before we can save a new result. Older saved
+results from partial scans can still pass if the skill, findings, and scan
+summary match. If you edit the skill, fix any gaps the next scan finds.
+
 1. Open the failed job. Find the tool name and the commit it checked.
    Keep the log and all details about the code private.
 2. Open a clean copy of this repo. Run `gh repo clone SocketDev/workflows`

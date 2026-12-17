@@ -663,27 +663,57 @@ test.each([
   expect(result.stdout).toContain(hint)
 })
 
+const skillGuidePath = '.claude/skills/reviewing-audits/references/skill.md'
+
+test('links to the skill guide at the workflow commit', async () => {
+  const { root } = await temporaryRepo()
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  mkdirSync(path.dirname(path.join(root, skillGuidePath)), { recursive: true })
+  writeFileSync(path.join(root, skillGuidePath), 'Guide')
+  git('add', '--', skillGuidePath)
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+    'commit', '-q', '--no-gpg-sign', '-m', 'Add guide')
+  const sha = git('rev-parse', 'HEAD')
+  const output = path.join(root, 'env')
+  const step = workflowStep('Locate skill tools')
+  expect(step.env?.WORKFLOW_SHA).toBe('${{ job.workflow_sha }}')
+  execFileSync('bash', ['-ec', step.run], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH, GITHUB_WORKSPACE: root, GITHUB_ENV: output,
+      GITHUB_REPOSITORY: 'SocketDev/workflows', GITHUB_SHA: sha, WORKFLOW_SHA: sha,
+    },
+    stdio: 'pipe',
+  })
+  expect(readFileSync(output, 'utf8').split('\n')).toContain(
+    `AUDIT_SKILL_GUIDE=https://github.com/SocketDev/workflows/blob/${sha}/${skillGuidePath}`,
+  )
+})
+
 test.each([
   [124, 'SkillSpector exceeded the 15-minute scan limit.'],
   [2, 'Fix the first scan error'],
-  [1, 'Check the flagged skill folder'],
+  [1, 'Check the messages above for scan gaps or new findings'],
   [0, ''],
 ] as const)('shows the guide only for a failed skill scan (exit %i)', async (code, hint) => {
   const { root } = await temporaryRepo()
   const step = workflowStep('Scan tracked skills')
+  const skillGuide = `https://github.com/example/workflows/blob/${'a'.repeat(40)}/${skillGuidePath}`
   writeFileSync(path.join(root, 'timeout'), `#!/bin/sh\nprintf "%s\\n" "$@"\nexit ${code}\n`, { mode: 0o755 })
   const result = spawnSync('bash', ['-e', '-c', step.run], {
     cwd: root, encoding: 'utf8',
     env: {
       PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root,
-      WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide, AUDIT_REVIEW: auditReview,
+      WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide, AUDIT_SKILL_GUIDE: skillGuide, AUDIT_REVIEW: auditReview,
     },
   })
   expect(result.status).toBe(code)
   expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
-  expect(result.stdout.includes(auditGuide)).toBe(code !== 0)
+  expect(result.stdout.includes(skillGuide)).toBe(code !== 0)
+  expect(result.stdout).not.toContain(auditGuide)
   const error = result.stdout.split('\n').find(line => line.startsWith('::error::')) ?? ''
-  expect(error.includes(auditReview)).toBe(code === 1)
+  expect(error).not.toContain(auditReview)
   if (code) expect(error).toContain(hint)
   else expect(result.stdout).not.toContain('::error')
 })

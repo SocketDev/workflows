@@ -143,6 +143,7 @@ jobs:
           {
             echo "WORKFLOW_TOOLS=$tools"
             echo "AUDIT_GUIDE=$guide#fix-a-failed-check"
+            echo "AUDIT_SKILL_GUIDE=https://github.com/SocketDev/workflows/blob/$WORKFLOW_SHA/.claude/skills/reviewing-audits/references/skill.md"
             echo "AUDIT_REVIEW=If the code is safe, check the alert in private. To ask for review, open a PR in SocketDev/workflows. Keep private details out. Follow these steps or use /reviewing-audits in that repo. $guide#ask-for-an-exception"
           } >> "$GITHUB_ENV"
       - name: Install verified Python
