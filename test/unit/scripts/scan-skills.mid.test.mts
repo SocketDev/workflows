@@ -42,16 +42,15 @@ def main():
         assert supply.query_batch([("internal", "1")], "npm", budget=None) == [[]]
     except ConnectionError:
         return 1
-    if os.environ["MODE"] == "malformed":
-        output = sys.argv[-1]
-        assert sys.argv[-4:-1] == ["--format", "json", "--output"]
-        del sys.argv[-4:]
-        with open(output, "w") as f:
-            if calls == 2:
-                f.write("{")
-            else:
-                json.dump(dict(execution_successful=True, issues=[],
-                    analysis_completeness=dict(execution_successful=True, is_complete=True)), f)
+    output = sys.argv[-1]
+    assert sys.argv[-4:-1] == ["--format", "json", "--output"]
+    del sys.argv[-4:]
+    with open(output, "w") as f:
+        if os.environ["MODE"] == "malformed" and calls == 2:
+            f.write("{")
+        else:
+            json.dump(dict(execution_successful=True, issues=[],
+                analysis_completeness=dict(execution_successful=True, is_complete=True)), f)
     print(json.dumps([calls, *sys.argv]))
     if calls == 2:
         if os.environ["MODE"] == "exit":
@@ -75,16 +74,7 @@ def main():
   const files = path.join(root, 'files')
   await fs.writeFile(files, skills.join('\0') + '\0')
   const repository = 'example/repo'
-  const scripts = path.join(repoRoot, 'scripts')
-  if (mode === 'malformed') {
-    const key = createHash('sha256').update(repository).digest('hex')
-    for (const name of ['scan-skills.py', 'audit-baseline.py']) {
-      await fs.copyFile(path.join(scripts, name), path.join(root, name))
-    }
-    await fs.mkdir(path.join(root, 'baselines'))
-    await fs.writeFile(path.join(root, 'baselines', key + '.json'), JSON.stringify({ skillspector: ['example'] }))
-  }
-  const script = path.join(mode === 'malformed' ? root : scripts, 'scan-skills.py')
+  const script = path.join(repoRoot, 'scripts', 'scan-skills.py')
   const loadFixture = [
     'import runpy, sys',
     'sys.path.insert(0, sys.argv[1])',
@@ -135,10 +125,16 @@ def main():
 })
 
 test.each([
-  [true, true, 0],
-  [false, true, 1],
-  [true, false, 1],
-])('only honors saved skill findings with full coverage (%s, %s)', async (complete, hasIssue, status) => {
+  [true, true, 'skillspector', false, 0],
+  [false, true, 'skillspector', false, 1],
+  [false, false, '', false, 1],
+  [true, false, 'skillspector', false, 1],
+  [true, true, '', false, 1],
+  [false, true, 'skillspector-incomplete', false, 0],
+  [false, false, 'skillspector-incomplete', false, 0],
+  [true, true, 'skillspector-incomplete', false, 1],
+  [false, true, 'skillspector-incomplete', true, 1],
+] as const)('checks skill coverage and saved findings (%s, %s, %s, changed=%s)', async (complete, hasIssue, list, changed, status) => {
   const { root } = await temporaryRepo()
   const scripts = path.join(repoRoot, 'scripts')
   for (const file of ['scan-skills.py', 'audit-baseline.py']) {
@@ -154,7 +150,7 @@ test.each([
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture', '--no-gpg-sign')
 
   const result = spawnSync('python3.12', ['-I', '-c', `
-import json, os, runpy, sys
+import json, os, runpy, subprocess, sys
 from pathlib import Path
 policy = runpy.run_path("audit-baseline.py")
 scanner = runpy.run_path("scan-skills.py")
@@ -168,25 +164,47 @@ report = {
         "execution_successful": True, "is_complete": sys.argv[1] == "true",
         "status": "complete" if sys.argv[1] == "true" else "partial",
         "limitations": [],
+        "ledger_exceptions": [
+            {"reason_code": "reference_missing", "message": "private scan evidence"},
+            {"reason_code": "static_parse_limit", "path": "private scan evidence"},
+            {"reason_code": "private scan evidence"},
+        ] if sys.argv[1] != "true" and sys.argv[3] else [],
     },
 }
 key = policy["digest"](os.environ["GITHUB_REPOSITORY"].encode())
 fingerprint = policy["skill_report"]("demo/SKILL.md", report)
-Path("baselines", key + ".json").write_text(json.dumps({"skillspector": [fingerprint]}))
+if sys.argv[3]:
+    Path("baselines", key + ".json").write_text(json.dumps({sys.argv[3]: [fingerprint]}))
+if sys.argv[4] == "true":
+    Path("demo/SKILL.md").write_text("changed")
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qam", "change fixture", "--no-gpg-sign"], check=True)
 def scan(_scanner, _manifest, output):
     output.write_text(json.dumps(report))
     return 1
 scope = scanner["scan_skills"].__globals__
 scope.update(load_scanner=lambda: None, scan_one=scan)
 scanner["scan_skills"](Path("manifests"))
-`, String(complete), String(hasIssue)], {
+`, String(complete), String(hasIssue), list, String(changed)], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, GITHUB_REPOSITORY: 'example/repo' },
   })
   expect(result.status, result.stderr).toBe(status)
-  if (status) {
+  expect(result.stdout + result.stderr).not.toContain('private scan evidence')
+  if (!complete && status === 0) {
+    expect(result.stdout).toContain("Saved incomplete scan for 'demo/SKILL.md'")
+    expect(result.stderr).not.toContain('Incomplete scan for')
+  } else if (!complete) {
+    expect(result.stderr).toContain("Incomplete scan for 'demo/SKILL.md'")
+    expect(result.stderr).toContain('analysis_completeness.ledger_exceptions')
+    expect(result.stderr.includes('File reference')).toBe(Boolean(list))
+    expect(result.stderr.includes('Code check')).toBe(Boolean(list))
+    expect(result.stderr).not.toContain('Review new or changed findings')
+  } else if (status && hasIssue) {
     expect(result.stderr).toContain('Review new or changed findings')
+  } else if (status) {
+    expect(result.stderr).toContain('Check the private report')
   } else {
     expect(result.stdout).toContain('Existing findings')
   }

@@ -1,5 +1,8 @@
 # Check a skill
 
+Check out SocketDev/workflows at the commit in this page’s URL.
+Then [set up a clean copy](setup.md) of the repo the job checked.
+
 Use Linux x64 with curl and pip for Python 3.12. This scan uses the same
 local lists as the default job. If the job used live OSV checks, stop and
 ask an owner to match those settings in private.
@@ -22,9 +25,15 @@ python="$work/security-tools/bin/python"
 ```
 
 3. Read `$work/reports/skill.json` in private. Check each alert against the
-   whole folder, including scripts. Check what the scan missed. If you
-   cannot tell what the code does, stop. If the scan missed a file, fix that first.
-4. If all alerts are safe, run the same check without `--scan`.
+   whole folder, including scripts. If the scan is incomplete, open
+   `analysis_completeness.ledger_exceptions` in the report to find what it missed.
+   - For a bad file path, fix the path and scan again. If the skill makes
+     the file when it runs, check whether the scanner mistook it for an input.
+   - If the tool could not read some code, open the lines in the report. Fix
+     any bad code. If the code is valid, ask a scanner maintainer to check it.
+   - Keep the report and private files out of public issues. Scan again once
+     the gaps are fixed. If you cannot tell what the code does, stop.
+4. Once the scan is complete and all alerts are safe, run it again without `--scan`.
 
 ```sh
 "$python" -I scripts/review-audit.py "$work" "$repo" "$sha" skill "$file"
