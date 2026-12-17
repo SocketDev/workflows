@@ -295,9 +295,9 @@ jobs:
         run: |
           node scripts/check-npm-lock.mts .
           npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/check-npm-lock.mts security-tools
-          npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
-          export AGENTSHIELD_BIN="$PWD/security-tools/node_modules/.bin/agentshield"
+          node scripts/check-npm-lock.mts security-tools/agentshield
+          npm ci --prefix security-tools/agentshield --ignore-scripts --no-audit --no-fund
+          export AGENTSHIELD_BIN="$PWD/security-tools/agentshield/node_modules/.bin/agentshield"
           npm test
       - name: Scan Claude configuration
         id: claude

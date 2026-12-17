@@ -8,7 +8,7 @@ import { temporaryRepo } from '../../helpers/repo.mts'
 
 async function fixture(pins: Record<string, string>) {
   const paths = await temporaryRepo()
-  await fs.mkdir(paths.locks)
+  await fs.mkdir(paths.agentshield, { recursive: true })
   const tools = Object.fromEntries(
     Object.entries(pins).map(([name, version]) => [name, { version }]),
   )
@@ -51,7 +51,7 @@ test('hashes the wheel and normalizes its name', async () => {
 test('publishes npm files after integrity verification', async () => {
   const name = 'ecc-agentshield'
   const paths = await fixture({ [name]: '1.6.0' })
-  await fs.writeFile(path.join(paths.locks, npmFiles.manifest), '{}')
+  await fs.writeFile(path.join(paths.agentshield, npmFiles.manifest), '{}')
   const lock = JSON.stringify({
     lockfileVersion: 3,
     packages: {
@@ -74,13 +74,11 @@ test('publishes npm files after integrity verification', async () => {
       install(cmd, args, cwd)
     }),
   ).rejects.toThrow('integrity mismatch')
-  expect((await fs.readdir(paths.locks)).sort()).toEqual(
-    [npmFiles.manifest, path.basename(paths.manifest)].sort(),
-  )
+  expect(await fs.readdir(paths.agentshield)).toEqual([npmFiles.manifest])
   await updateSecurityTools([name], paths, install)
-  expect(readFileSync(path.join(paths.locks, npmFiles.lock), 'utf8')).toBe(lock)
+  expect(readFileSync(path.join(paths.agentshield, npmFiles.lock), 'utf8')).toBe(lock)
   expect(
-    JSON.parse(readFileSync(path.join(paths.locks, npmFiles.manifest), 'utf8'))
+    JSON.parse(readFileSync(path.join(paths.agentshield, npmFiles.manifest), 'utf8'))
       .dependencies,
   ).toEqual({ [name]: '1.6.0' })
 })
@@ -88,14 +86,14 @@ test('publishes npm files after integrity verification', async () => {
 test('keeps existing locks when the next tool is too new', async () => {
   const npm = 'ecc-agentshield'
   const paths = await fixture({ [npm]: '1.6.0', zizmor: '1.33.1' })
-  const pkg = path.join(paths.locks, npmFiles.manifest)
-  const lock = path.join(paths.locks, npmFiles.lock)
+  const pkg = path.join(paths.agentshield, npmFiles.manifest)
+  const lock = path.join(paths.agentshield, npmFiles.lock)
   const previous = await fs.readFile(
-    path.join(repoPaths().locks, npmFiles.manifest),
+    path.join(repoPaths().agentshield, npmFiles.manifest),
     'utf8',
   )
   const validLock = await fs.readFile(
-    path.join(repoPaths().locks, npmFiles.lock),
+    path.join(repoPaths().agentshield, npmFiles.lock),
     'utf8',
   )
   await fs.writeFile(pkg, previous)
@@ -117,8 +115,8 @@ test('keeps existing locks when the next tool is too new', async () => {
   ).rejects.toThrow('No eligible release')
   expect(await fs.readFile(pkg, 'utf8')).toBe(previous)
   expect(await fs.readFile(lock, 'utf8')).toBe('previous lock')
-  expect((await fs.readdir(paths.locks)).sort()).toEqual(
-    [...Object.values(npmFiles), path.basename(paths.manifest)].sort(),
+  expect((await fs.readdir(paths.agentshield)).sort()).toEqual(
+    Object.values(npmFiles).sort(),
   )
 })
 
@@ -146,10 +144,10 @@ for (const [name, { version }] of Object.entries(tools)) {
   test(`${name} matches its committed pin and integrity hashes`, () => {
     if (name === 'ecc-agentshield') {
       const pkg = JSON.parse(
-        readFileSync(path.join(paths.locks, npmFiles.manifest), 'utf8'),
+        readFileSync(path.join(paths.agentshield, npmFiles.manifest), 'utf8'),
       )
       const { packages } = JSON.parse(
-        readFileSync(path.join(paths.locks, npmFiles.lock), 'utf8'),
+        readFileSync(path.join(paths.agentshield, npmFiles.lock), 'utf8'),
       )
       expect(pkg.dependencies[name]).toBe(version)
       expect(packages['node_modules/' + name].version).toBe(version)
@@ -176,7 +174,7 @@ for (const [name, { version }] of Object.entries(tools)) {
 }
 
 test('requires exact registry versions and SHA-512 in both npm locks', async () => {
-  for (const dir of [paths.root, paths.locks]) checkNpmLock(dir)
+  for (const dir of [paths.root, paths.agentshield]) checkNpmLock(dir)
   const { root } = await temporaryRepo()
   const location = 'node_modules/sample'
   const entry = {

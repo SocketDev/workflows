@@ -163,8 +163,8 @@ See the [versions used in CI](.config/runtimes.json).
 
 ```sh
 npm ci --ignore-scripts
-npm ci --prefix security-tools --ignore-scripts
-export AGENTSHIELD_BIN="$PWD/security-tools/node_modules/.bin/agentshield"
+npm ci --prefix security-tools/agentshield --ignore-scripts
+export AGENTSHIELD_BIN="$PWD/security-tools/agentshield/node_modules/.bin/agentshield"
 npm test
 ```
 

@@ -105,13 +105,13 @@ test('mints a signed App token for this repo and masks it before writing the out
 })
 
 test.each(['ready', 'missing'])('only pins a complete AgentShield update (%s)', async mode => {
-  const { root, locks, manifest } = await temporaryRepo()
+  const { root, agentshield, manifest } = await temporaryRepo()
   const output = path.join(root, 'output')
   const tools = { 'ecc-agentshield': { version: '1.6.0' }, jactionlint: { version: '2.7.0' } }
-  mkdirSync(locks)
+  mkdirSync(agentshield, { recursive: true })
   mkdirSync(path.join(root, 'scripts/agentshield'), { recursive: true })
   writeFileSync(path.join(root, 'scanner-plan'), 'ecc-agentshield\n')
-  writeFileSync(path.join(locks, 'package-lock.json'), 'lock')
+  writeFileSync(path.join(agentshield, 'package-lock.json'), 'lock')
   writeFileSync(manifest, JSON.stringify(tools))
   writeFileSync(output, '')
   writeFileSync(path.join(root, 'scripts/agentshield/package.sh'),
@@ -121,7 +121,7 @@ test.each(['ready', 'missing'])('only pins a complete AgentShield update (%s)', 
   args[args.length - 1] = `
     gh() { :; }
     node() { :; }
-    git() { [[ "$4" != security-tools/package-lock.json ]]; }
+    git() { [[ "$4" != security-tools/agentshield/package-lock.json ]]; }
     if ! type mapfile >/dev/null 2>&1; then mapfile() { scanners=(ecc-agentshield); }; fi
   ` + args.at(-1)
   const job = run('bash', args, {

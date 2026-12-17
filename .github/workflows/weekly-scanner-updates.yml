@@ -85,7 +85,7 @@ jobs:
             ' "$manifest" > "$RUNNER_TEMP/manifest.json"
             mv "$RUNNER_TEMP/manifest.json" "$manifest"
           }
-          refresh_archive agentshield ecc-agentshield security-tools/package-lock.json agentshield.tar.gz
+          refresh_archive agentshield ecc-agentshield security-tools/agentshield/package-lock.json agentshield.tar.gz
           refresh_archive skillspector skillspector security-tools/skillspector.txt skillspector.tar.zst
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Mint enterprise PR bot token
@@ -152,7 +152,7 @@ jobs:
           files=(
             security-tools/manifest.json
             security-tools/{jactionlint,skillspector,zizmor}.txt
-            security-tools/package{,-lock}.json
+            security-tools/agentshield/package{,-lock}.json
           )
           attachments="$RUNNER_TEMP/commit-additions.jsonl"
           : > "$attachments"

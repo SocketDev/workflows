@@ -91,8 +91,8 @@ async function runner(
     'scripts/workflows/audit/agentshield/scan.sh',
     'scripts/workflows/audit/jactionlint/check-policy.sh',
     'scripts/workflows/audit/skillspector/scan.sh',
-    'security-tools/package.json',
-    'security-tools/package-lock.json',
+    'security-tools/agentshield/package.json',
+    'security-tools/agentshield/package-lock.json',
   ]
   const workflowSha = remote('workflows', {
     ...Object.fromEntries(
@@ -169,7 +169,7 @@ async function runner(
   Object.assign(env, readAssignments(env.GITHUB_ENV))
   file(
     env.WORKFLOW_TOOLS,
-    'security-tools/node_modules/.bin/agentshield',
+    'security-tools/agentshield/node_modules/.bin/agentshield',
     recorder + `\necho '{"summary":{"filesScanned":1,"totalFindings":0,"critical":0,"high":0,"medium":0,"low":0,"info":0}}'`,
     0o755,
   )
@@ -410,7 +410,7 @@ test('AgentShield reports counts without leaking evidence or masking failure', a
   const token = 'synthetic-credential'
   const counts = { filesScanned: 1, totalFindings: 1, critical: 1, high: 0, medium: 0, low: 0, info: 0 }
   const report = JSON.stringify({ summary: counts, evidence: token })
-  file(root, 'security-tools/node_modules/.bin/agentshield',
+  file(root, 'security-tools/agentshield/node_modules/.bin/agentshield',
     `#!/bin/sh\necho '${report}'\necho '${token}' >&2\nexit 12\n`, 0o755)
   const result = runAgentShield(root)
   expect(result.status).toBe(12)
@@ -430,7 +430,7 @@ test.each([0, 2])('the import scan keeps its own exit status (%s)', async import
     'printf \'{"summary":{"filesScanned":1,"totalFindings":1,"critical":%s,"high":0,"medium":0,"low":0,"info":0}}\\n\' "$critical"',
     'exit "$status"',
   ].join('\n')
-  file(root, 'security-tools/node_modules/.bin/agentshield', scanner, 0o755)
+  file(root, 'security-tools/agentshield/node_modules/.bin/agentshield', scanner, 0o755)
   file(root, 'bin/python3.12', '#!/bin/sh\ncase "$3" in *-imports) exit 2;; esac\n', 0o755)
   const result = runAgentShield(root)
   expect(result.status).toBe(importStatus)

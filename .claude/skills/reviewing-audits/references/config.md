@@ -5,8 +5,8 @@ Use Node.js and npm. See `.config/runtimes.json` for the Node.js version.
 1. Run from `workflows`. These steps make a copy of the files the job checks.
 
 ```sh
-node scripts/check-npm-lock.mts security-tools
-npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+node scripts/check-npm-lock.mts security-tools/agentshield
+npm ci --prefix security-tools/agentshield --ignore-scripts --no-audit --no-fund
 python3.12 -I scripts/review-audit.py "$work" "$repo" "$sha" claude --scan
 ```
 

@@ -2,9 +2,9 @@
 set -eo pipefail
 
 if [[ "$GITHUB_REPOSITORY" != SocketDev/workflows ]]; then
-  node scripts/check-npm-lock.mts security-tools
+  node scripts/check-npm-lock.mts security-tools/agentshield
   if [[ "$AGENTSHIELD_READY" != true ]]; then
-    npm ci --prefix security-tools --ignore-scripts --no-audit --no-fund
+    npm ci --prefix security-tools/agentshield --ignore-scripts --no-audit --no-fund
   fi
 fi
 # Isolate Claude inputs from unrelated package locks.
@@ -17,7 +17,7 @@ report=$(mktemp)
 trap 'unlink "$report"' EXIT
 scan() {
   local status=0
-  security-tools/node_modules/.bin/agentshield scan --path "$1" --format json >"$report" 2>/dev/null || status=$?
+  security-tools/agentshield/node_modules/.bin/agentshield scan --path "$1" --format json >"$report" 2>/dev/null || status=$?
   jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
       | select(all(.[]; type == "number"))' "$report" 2>/dev/null || return $?
   if [[ "$status" != 2 ]]; then return "$status"; fi

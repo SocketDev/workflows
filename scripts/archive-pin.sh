@@ -8,7 +8,7 @@ archive_pin() {
   url=''
   case "$tool" in
     skillspector) archive=skillspector.tar.zst ;;
-    agentshield) archive=agentshield.tar.gz; lock=security-tools/package-lock.json; key=ecc-agentshield ;;
+    agentshield) archive=agentshield.tar.gz; lock=security-tools/agentshield/package-lock.json; key=ecc-agentshield ;;
     zizmor) archive=zizmor.tar.gz ;;
     jactionlint) ;;
     *) return 1 ;;

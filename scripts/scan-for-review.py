@@ -31,7 +31,7 @@ def claude(work):
     config = work / "config"
     subprocess.run(["node", scripts / "project-claude-files.mts", Path.cwd(), files, config],
                    cwd=scripts.parent, check=True)
-    scanner = scripts.parent / "security-tools/node_modules/.bin/agentshield"
+    scanner = scripts.parent / "security-tools/agentshield/node_modules/.bin/agentshield"
     for folder in (config, work / "config-imports"):
         if folder.is_dir():
             with folder.with_suffix(".json").open("xb") as stream:

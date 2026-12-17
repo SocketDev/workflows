@@ -16,7 +16,7 @@ function sha(bytes: Buffer | string) {
 
 test.each([
   ['skillspector', 'skillspector.txt'],
-  ['ecc-agentshield', 'package-lock.json'],
+  ['ecc-agentshield', 'agentshield/package-lock.json'],
 ])('the GHCR pin matches the current %s lock', (tool, lock) => {
   const pin = tools[tool].archive
   if (tool === 'skillspector') {
@@ -50,7 +50,7 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
   test.each(['verified', 'forbidden', 'missing', 'corrupt', ...(tool === 'skillspector' ? ['changed-patch'] : [])])(
     'restores a %s archive',
     async (scenario) => {
-      const { root, locks, manifest } = await temporaryRepo()
+      const { root, locks, agentshield, manifest } = await temporaryRepo()
       mkdirSync(locks)
       const temp = path.join(root, 'runner')
       mkdirSync(temp)
@@ -61,6 +61,7 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
         writeFileSync(path.join(root, tool), 'bulk', { mode: 0o755 })
         execFileSync('tar', ['-czf', blob, '-C', root, tool])
       } else if (tool === 'agentshield') {
+        mkdirSync(agentshield)
         mkdirSync(path.join(root, 'node_modules/.bin'), { recursive: true })
         writeFileSync(path.join(root, 'node_modules/.bin/agentshield'), 'scan', { mode: 0o755 })
         execFileSync('tar', ['-czf', blob, '-C', root, 'node_modules'])
@@ -70,7 +71,10 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
         writeFileSync(path.join(root, 'marker.py'), 'verified = True\n')
         execFileSync('tar', ['--zstd', '-cf', blob, '-C', root, 'marker.py'])
       }
-      writeFileSync(path.join(locks, tool === 'agentshield' ? 'package-lock.json' : `${tool}.txt`), 'wheel lock')
+      const lock = tool === 'agentshield'
+        ? path.join(agentshield, 'package-lock.json')
+        : path.join(locks, `${tool}.txt`)
+      writeFileSync(lock, 'wheel lock')
       const key = tool === 'agentshield' ? 'ecc-agentshield' : tool
       writeFileSync(manifest, JSON.stringify({
         [key]: {
@@ -114,7 +118,7 @@ echo 200
         verified && tool !== 'skillspector' ? `${tool}=true\n` : '',
       )
       if (tool === 'agentshield') {
-        expect(existsSync(path.join(locks, 'node_modules/.bin/agentshield'))).toBe(verified)
+        expect(existsSync(path.join(agentshield, 'node_modules/.bin/agentshield'))).toBe(verified)
         return
       }
       if (tool === 'zizmor') {
@@ -201,9 +205,10 @@ test.each(['verified', 'missing', 'corrupt'])(
   async (mode) => {
     const { root, locks, manifest } = await temporaryRepo()
     mkdirSync(locks)
+    mkdirSync(path.join(locks, 'agentshield'))
     mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
     writeFileSync(path.join(root, patch), readFileSync(path.join(repoRoot, patch)))
-    for (const name of ['skillspector.txt', 'zizmor.txt', 'jactionlint.txt', 'package-lock.json']) {
+    for (const name of ['skillspector.txt', 'zizmor.txt', 'jactionlint.txt', 'agentshield/package-lock.json']) {
       writeFileSync(path.join(locks, name), readFileSync(path.join(repoRoot, 'security-tools', name)))
     }
     writeFileSync(manifest, JSON.stringify({
@@ -211,7 +216,7 @@ test.each(['verified', 'missing', 'corrupt'])(
       'ecc-agentshield': {
         ...tools['ecc-agentshield'],
         archive: {
-          lockSha256: sha(readFileSync(path.join(locks, 'package-lock.json'))),
+          lockSha256: sha(readFileSync(path.join(locks, 'agentshield/package-lock.json'))),
           archiveSha256: sha('agent'),
         },
       },
