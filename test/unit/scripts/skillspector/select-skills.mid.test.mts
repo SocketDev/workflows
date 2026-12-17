@@ -214,3 +214,40 @@ print(json.dumps([match, missing, live, push, wrong_parent, queue, full, self_te
     Array(2).fill('a'.repeat(40)),
   ])
 })
+
+test('rescans when two skills link to a shared script that changes', async () => {
+  const { root } = await temporaryRepo()
+  const git = (...args: string[]) => execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim()
+  const skills = ['first', 'second', 'third']
+  git('init', '-q')
+  mkdirSync(path.join(root, 'shared'))
+  const script = path.join(root, 'shared/check.sh')
+  writeFileSync(script, 'printf old\\n')
+  for (const skill of skills) {
+    mkdirSync(path.join(root, skill))
+    writeFileSync(path.join(root, skill, 'SKILL.md'), '# Example\n')
+  }
+  for (const skill of skills.slice(0, 2)) {
+    symlinkSync('../shared/check.sh', path.join(root, skill, 'check.sh'))
+  }
+  const commit = () => {
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture')
+    return git('rev-parse', 'HEAD')
+  }
+  const base = commit()
+  writeFileSync(script, 'printf new\\n')
+  commit()
+  expect(git('diff', '--name-only', base, 'HEAD')).toBe('shared/check.sh')
+  const manifests = skills.map(skill => skill + '/SKILL.md')
+  const selected = python(
+    'print(json.dumps([item.decode() for item in select["changed_skills"](' +
+    'sys.argv[2], [item.encode() for item in json.loads(sys.argv[3])])]))',
+    root, base, JSON.stringify(manifests),
+  )
+  // The selector falls back for links because the target can live outside the skill.
+  expect(selected).toEqual(manifests)
+})

@@ -289,6 +289,8 @@ jobs:
       - name: Test scanner pins and maintenance scripts
         if: ${{ github.repository == 'SocketDev/workflows' }}
         working-directory: ${{ env.WORKFLOW_TOOLS }}
+        env:
+          ZIZMOR_FIXTURE_BIN: ${{ runner.temp }}/${{ steps.archives.outputs.zizmor == 'true' && 'bulk' || 'linters/bin' }}/zizmor
         run: |
           node scripts/check-npm-lock.mts .
           npm ci --ignore-scripts --no-audit --no-fund
