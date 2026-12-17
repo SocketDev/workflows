@@ -6,8 +6,9 @@ dependency overrides. [`package-lock.json`](package-lock.json) pins the exact
 tarball URLs and integrity hashes for AgentShield and its dependencies.
 
 The [packaging script](../../../scripts/agentshield/package.sh) installs the
-locked tree with `npm ci` and packs it into `agentshield.tar.gz`. CI downloads
-that archive from GHCR and falls back to `npm ci` if the archive is unavailable.
+locked tree with `npm ci` and packs it into `agentshield.tar.gz`. Other repos
+fetch it from GHCR. If the download fails, they run `npm ci`. A bad hash stops
+the job. This repo runs `npm ci` on each audit.
 
 ## Dependency overrides
 

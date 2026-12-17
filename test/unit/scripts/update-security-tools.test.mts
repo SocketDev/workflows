@@ -140,6 +140,10 @@ test('rejects unknown tools and non-exact pins', async () => {
 
 const paths = repoPaths()
 const tools: Record<string, { version: string }> = JSON.parse(readFileSync(paths.manifest, 'utf8'))
+test('the manifest lists all four scanners', () => {
+  expect(Object.keys(tools).sort()).toEqual(['ecc-agentshield', 'jactionlint', 'skillspector', 'zizmor'])
+})
+
 for (const [name, { version }] of Object.entries(tools)) {
   test(`${name} matches its committed pin and integrity hashes`, () => {
     if (name === 'ecc-agentshield') {

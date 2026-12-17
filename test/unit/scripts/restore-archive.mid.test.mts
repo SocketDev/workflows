@@ -25,6 +25,27 @@ test.each([
   expect(pin.lockSha256).toBe(sha(readFileSync(path.join(repoLocks, lock))))
 })
 
+test.each([
+  ['missing archive', undefined, 'archive'],
+  ['missing lock hash', {}, 'lockSha256'],
+  ['bad lock hash', { lockSha256: 'bad' }, 'lockSha256'],
+  ['missing archive hash', { lockSha256: sha('lock') }, 'archiveSha256'],
+  ['bad archive hash', { lockSha256: sha('lock'), archiveSha256: 'bad' }, 'archiveSha256'],
+] as const)('identifies the %s before fetching AgentShield', async (_, archive, field) => {
+  const { root, agentshield, manifest } = await temporaryRepo()
+  mkdirSync(agentshield, { recursive: true })
+  writeFileSync(path.join(agentshield, 'package-lock.json'), 'lock')
+  writeFileSync(manifest, JSON.stringify({ 'ecc-agentshield': { archive } }))
+  const script = path.join(repoRoot, 'scripts/archive-pin.sh')
+  const result = spawnSync('bash', ['-ec', 'source "$1"; archive_pin agentshield', 'test', script], {
+    cwd: root, encoding: 'utf8',
+  })
+  expect(result.status).not.toBe(0)
+  expect(result.stderr).toContain('ecc-agentshield')
+  expect(result.stderr).toContain(field)
+  expect(result.stderr).toContain('.config/security-tools/manifest.json')
+})
+
 test('a new PyPI lock retires the bulk build', async () => {
   const { root, locks, manifest } = await temporaryRepo()
   mkdirSync(locks, { recursive: true })

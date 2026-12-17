@@ -718,6 +718,21 @@ test.each([
   else expect(result.stdout).not.toContain('::error')
 })
 
+test('Audit Repo runs the same checks under separate job names', () => {
+  const read = (file: string) =>
+    parse(readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8'))
+  const current = read('audit-gha-workflows.yml')
+  const next = read('audit-repo.yml')
+  expect(next.concurrency.group).not.toBe(current.concurrency.group)
+  expect(Object.keys(next.jobs).sort()).toEqual(Object.keys(current.jobs).sort())
+  for (const id of Object.keys(current.jobs)) {
+    const { name, ...job } = current.jobs[id]
+    const { name: nextName, ...nextJob } = next.jobs[id]
+    expect(nextName).not.toBe(name)
+    expect(nextJob).toEqual(job)
+  }
+})
+
 test('only the independent skills job can read audit history', () => {
   const workflow = parse(readFileSync(path.join(repoRoot, '.github/workflows/audit-gha-workflows.yml'), 'utf8'))
   const { zizmor, skills } = workflow.jobs
