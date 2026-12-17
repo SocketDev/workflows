@@ -121,7 +121,7 @@ test.each(['ready', 'missing'])('only pins a complete AgentShield update (%s)', 
   args[args.length - 1] = `
     gh() { :; }
     node() { :; }
-    git() { [[ "$4" != security-tools/agentshield/package-lock.json ]]; }
+    git() { [[ "$4" != .config/security-tools/agentshield/package-lock.json ]]; }
     if ! type mapfile >/dev/null 2>&1; then mapfile() { scanners=(ecc-agentshield); }; fi
   ` + args.at(-1)
   const job = run('bash', args, {

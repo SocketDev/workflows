@@ -43,8 +43,8 @@ restore() {
       echo "$temp/bulk" >> "$GITHUB_PATH"
       echo 'zizmor=true' >> "$GITHUB_OUTPUT" ;;
     agentshield.tar.gz)
-      tar -xzf "$file" -C security-tools/agentshield
-      test -x security-tools/agentshield/node_modules/.bin/agentshield
+      tar -xzf "$file" -C .config/security-tools/agentshield
+      test -x .config/security-tools/agentshield/node_modules/.bin/agentshield
       echo 'agentshield=true' >> "$GITHUB_OUTPUT" ;;
   esac
 }

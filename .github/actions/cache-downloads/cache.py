@@ -176,7 +176,7 @@ def unpack_wheels(blob, dest, hashes):
 
 
 def wheels(mode, temp, group, tools):
-    locks = Path(os.environ["WORKFLOW_TOOLS"]) / "security-tools"
+    locks = Path(os.environ["WORKFLOW_TOOLS"]) / ".config/security-tools"
     hashes = {}
     for tool in tools:
         for filename, wheel in locked_wheels(locks, tool).items():

@@ -161,7 +161,7 @@ test('restores downloads only after verifying their hashes', { timeout: 30_000 }
   const wheelBytes = Buffer.from('sample wheel')
   const archive = 'zizmor.tar.gz'
   const archiveBytes = Buffer.from('sample zizmor archive')
-  await fs.mkdir(locks)
+  await fs.mkdir(locks, { recursive: true })
   await fs.writeFile(
     path.join(locks, 'zizmor.txt'),
     `zizmor==1.33.1 --hash=sha256:${sha(wheelBytes)} # https://files.pythonhosted.org/packages/${wheel}\n`,

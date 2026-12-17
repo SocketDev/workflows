@@ -19,7 +19,7 @@ on:
       - scripts/zizmor/package.sh
       - scripts/check-npm-lock.mts
       - scripts/install-node.sh
-      - security-tools/**
+      - .config/security-tools/**
 concurrency:
   group: publish-security-tools-${{ github.ref }}
   cancel-in-progress: false

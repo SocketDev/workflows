@@ -7,7 +7,7 @@ export const npmFiles = {
 } as const
 
 export function repoPaths(root = repoRoot) {
-  const locks = path.join(root, 'security-tools')
+  const locks = path.join(root, '.config/security-tools')
   return {
     root,
     gitmodules: path.join(root, '.gitmodules'),

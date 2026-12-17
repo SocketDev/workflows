@@ -48,7 +48,7 @@ async function lockPython(
       '--require-hashes',
       '--disable-pip-version-check',
       '-r',
-      path.join(repoRoot, 'security-tools/uv-requirements.txt'),
+      path.join(repoRoot, '.config/security-tools/uv-requirements.txt'),
     ],
     cwd,
   )
@@ -201,7 +201,7 @@ export async function updateSecurityTools(
   const staged = repoPaths(staging)
   const selected = new Set(names)
   try {
-    await fs.mkdir(staged.locks)
+    await fs.mkdir(staged.locks, { recursive: true })
     for (const name of selected) {
       const cwd = await fs.mkdtemp(path.join(staging, 'tool-'))
       if (name === 'ecc-agentshield') {

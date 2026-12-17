@@ -12,4 +12,4 @@ sed -i '\|^\.\./\.\./\.\./bin/|d' "$site"/*.dist-info/RECORD
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
   --mode='u+rwX,go+rX,go-w' -C "$site" -cf - . |
   node scripts/skillspector/compress.mts > "$RUNNER_TEMP/skillspector.tar.zst"
-sha256sum security-tools/skillspector.txt scripts/skillspector/reuse-text-views.patch "$RUNNER_TEMP/skillspector.tar.zst"
+sha256sum .config/security-tools/skillspector.txt scripts/skillspector/reuse-text-views.patch "$RUNNER_TEMP/skillspector.tar.zst"

@@ -3,12 +3,12 @@
 export package=socketdev/workflows/security-tools
 
 archive_pin() {
-  local tool=$1 manifest=security-tools/manifest.json lock="security-tools/$1.txt"
+  local tool=$1 manifest=.config/security-tools/manifest.json lock=".config/security-tools/$1.txt"
   local key=$1 pin expected actual wheel
   url=''
   case "$tool" in
     skillspector) archive=skillspector.tar.zst ;;
-    agentshield) archive=agentshield.tar.gz; lock=security-tools/agentshield/package-lock.json; key=ecc-agentshield ;;
+    agentshield) archive=agentshield.tar.gz; lock=.config/security-tools/agentshield/package-lock.json; key=ecc-agentshield ;;
     zizmor) archive=zizmor.tar.gz ;;
     jactionlint) ;;
     *) return 1 ;;

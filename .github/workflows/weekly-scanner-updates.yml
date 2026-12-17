@@ -55,7 +55,7 @@ jobs:
           node scripts/update-security-tools.mts "${scanners[@]}"
           linters=()
           for tool in jactionlint zizmor; do
-            if ! git diff --quiet -- "security-tools/$tool.txt"; then
+            if ! git diff --quiet -- ".config/security-tools/$tool.txt"; then
               linters+=("$tool")
             fi
           done
@@ -66,7 +66,7 @@ jobs:
             done
           fi
           refresh_archive() {
-            local tool=$1 key=$2 lock=$3 archive=$4 manifest=security-tools/manifest.json
+            local tool=$1 key=$2 lock=$3 archive=$4 manifest=.config/security-tools/manifest.json
             local lock_hash archive_hash patch_hash=
             git diff --quiet -- "$lock" && return 0
             bash "scripts/$tool/package.sh"
@@ -85,8 +85,8 @@ jobs:
             ' "$manifest" > "$RUNNER_TEMP/manifest.json"
             mv "$RUNNER_TEMP/manifest.json" "$manifest"
           }
-          refresh_archive agentshield ecc-agentshield security-tools/agentshield/package-lock.json agentshield.tar.gz
-          refresh_archive skillspector skillspector security-tools/skillspector.txt skillspector.tar.zst
+          refresh_archive agentshield ecc-agentshield .config/security-tools/agentshield/package-lock.json agentshield.tar.gz
+          refresh_archive skillspector skillspector .config/security-tools/skillspector.txt skillspector.tar.zst
           echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Mint enterprise PR bot token
         id: bot
@@ -150,9 +150,9 @@ jobs:
           branch="bot/scanner-updates/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           title='chore(deps): update scanner pins'
           files=(
-            security-tools/manifest.json
-            security-tools/{jactionlint,skillspector,zizmor}.txt
-            security-tools/agentshield/package{,-lock}.json
+            .config/security-tools/manifest.json
+            .config/security-tools/{jactionlint,skillspector,zizmor}.txt
+            .config/security-tools/agentshield/package{,-lock}.json
           )
           attachments="$RUNNER_TEMP/commit-additions.jsonl"
           : > "$attachments"

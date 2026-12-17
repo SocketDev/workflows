@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-commit=$(jq -er .zizmor.archive.commit security-tools/manifest.json)
+commit=$(jq -er .zizmor.archive.commit .config/security-tools/manifest.json)
 [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
 src=$(mktemp -d)
 trap 'rm -rf "$src"' EXIT

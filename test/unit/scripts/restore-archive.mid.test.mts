@@ -27,7 +27,7 @@ test.each([
 
 test('a new PyPI lock retires the bulk build', async () => {
   const { root, locks, manifest } = await temporaryRepo()
-  mkdirSync(locks)
+  mkdirSync(locks, { recursive: true })
   const select = path.join(repoRoot, 'scripts/zizmor/select.sh')
   const env = path.join(root, 'env')
   const lock = path.join(locks, 'zizmor.txt')
@@ -42,7 +42,7 @@ test('a new PyPI lock retires the bulk build', async () => {
     return readFileSync(env, 'utf8')
   }
   expect(selected()).toBe(`sha=${pinData.archiveSha256}\n`)
-  writeFileSync(lock, readFileSync(path.join(repoRoot, 'security-tools/zizmor.txt')))
+  writeFileSync(lock, readFileSync(path.join(repoRoot, '.config/security-tools/zizmor.txt')))
   expect(selected()).toBe('')
 })
 
@@ -51,7 +51,7 @@ describe.each(['skillspector', 'zizmor', 'agentshield'])('%s', (tool) => {
     'restores a %s archive',
     async (scenario) => {
       const { root, locks, agentshield, manifest } = await temporaryRepo()
-      mkdirSync(locks)
+      mkdirSync(locks, { recursive: true })
       const temp = path.join(root, 'runner')
       mkdirSync(temp)
       const blob = path.join(root, 'fixture.tar')
@@ -142,7 +142,7 @@ test.each(['cold', 'warm', 'missing', 'corrupt'])(
     const { root, locks, manifest } = await temporaryRepo()
     const temp = path.join(root, 'temp')
     const wheels = path.join(temp, 'linter-wheels')
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     mkdirSync(wheels, { recursive: true })
     const tools = ['jactionlint', 'zizmor']
     for (const tool of tools) {
@@ -204,12 +204,12 @@ test.each(['verified', 'missing', 'corrupt'])(
   'publishes only a planned, verified archive (%s)',
   async (mode) => {
     const { root, locks, manifest } = await temporaryRepo()
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     mkdirSync(path.join(locks, 'agentshield'))
     mkdirSync(path.dirname(path.join(root, patch)), { recursive: true })
     writeFileSync(path.join(root, patch), readFileSync(path.join(repoRoot, patch)))
     for (const name of ['skillspector.txt', 'zizmor.txt', 'jactionlint.txt', 'agentshield/package-lock.json']) {
-      writeFileSync(path.join(locks, name), readFileSync(path.join(repoRoot, 'security-tools', name)))
+      writeFileSync(path.join(locks, name), readFileSync(path.join(repoRoot, '.config/security-tools', name)))
     }
     writeFileSync(manifest, JSON.stringify({
       ...tools,
@@ -275,7 +275,7 @@ test.each(['dependency', 'missing', 'duplicate', 'bad-hash'])(
   'validates the whole lock and selects the linter wheel (%s)',
   async mode => {
     const { root, locks } = await temporaryRepo()
-    mkdirSync(locks)
+    mkdirSync(locks, { recursive: true })
     const line = (tool: string, version = '1') =>
       `${tool}==${version} --hash=sha256:${sha(tool)} # https://files.pythonhosted.org/packages/${tool}-${version}-py3-none-any.whl`
     const pins = [line('dep')]
