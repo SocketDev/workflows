@@ -31,10 +31,8 @@ reviewer the evidence in private.
 
 **Summary**
 
-> The same alerts can block new work after review. This change lets the
-> check pass when the result still matches what we reviewed.
->
-> The scan still runs. Changes can call for a fresh review.
+Use the [security exception PR template](../../../../.github/PULL_REQUEST_TEMPLATE/security-exception.md).
+On GitHub, add `?template=security-exception.md` to the compare page URL to load it.
 
 Ask the workflow owners to check the PR. Keep the review folder private.
 Delete the temporary copy and reports when the review is done.

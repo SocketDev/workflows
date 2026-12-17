@@ -6,13 +6,21 @@
 2. Read the whole workflow. Trace each job that has secrets or can write.
    If it can run code from a PR or act on untrusted input, stop and fix it.
    If you are unsure, ask an owner in private.
-3. If the event is needed and safe, run this from `workflows`.
-   At the prompt, paste the workflow path from the job.
+3. Install the pinned zizmor from this trusted checkout on your private Linux machine.
+   Run these commands from `workflows` after the setup steps.
 
 ```sh
+RUNNER_TEMP="$work" bash scripts/install-scanners.sh zizmor
 IFS= read -r -p 'Workflow path: ' file
+python3.12 -I scripts/review-audit.py "$work" "$repo" "$sha" trigger "$file" --scan
+```
+
+4. Read `$work/reports/trigger.json` in private. Then ask for the exception hashes.
+
+```sh
 python3.12 -I scripts/review-audit.py "$work" "$repo" "$sha" trigger "$file"
 ```
 
-You should see two hashes. The first ties the repo to the path. The second
-matches the exact file. This step does not run zizmor. All other rules still apply.
+The first hash ties the repo to the path. The second matches the exact file.
+The helper requires a `dangerous-triggers` alert for that file. All other rules
+still apply in CI.

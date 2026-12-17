@@ -14,7 +14,7 @@ For skills, open **Scan tracked skills**.
 | [jactionlint](scripts/workflows/audit/jactionlint/check-policy.sh) | Errors in **Check workflow syntax**, a failed lookup, or the two-minute policy limit | Fix the first error. For a missing action, check the repo, path, and version in `uses`. |
 | [zizmor](scripts/workflows/audit/zizmor/scan.sh) | Medium or high risk | Follow the rule link. Check both scans if both ran. A clean scan does not clear an earlier alert. |
 | [AgentShield](scripts/workflows/audit/agentshield/scan.sh) | Critical alerts unless all flagged files match a saved scan | Check the Claude files, hooks, and any rules they load from `AGENTS.md`. Keep the report private. |
-| [SkillSpector](scripts/scan-skills.py) | Alerts or gaps unless the whole skill matches a saved scan | Check the whole skill folder, including scripts. Fix any scan errors first. |
+| [SkillSpector](scripts/scan-skills.py) | Alerts unless a complete scan matches a saved result. Gaps also block a PR. | Check the whole skill folder, including scripts. Fix scan errors and gaps first. |
 
 In `SocketDev/workflows`, all jactionlint findings block a PR.
 In other repos, **Check workflow syntax** blocks errors. The extra policy

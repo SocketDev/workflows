@@ -69,6 +69,23 @@ def skill_hash(work, manifest):
     return policy["skill_report"](manifest, report)
 
 
+def trigger_result(work, repo, name):
+    report = read_report(work, "trigger")
+    if not isinstance(report, list):
+        raise ValueError("Invalid zizmor report")
+    if not any(
+        item["ident"] == "dangerous-triggers" and any(
+            location["symbolic"]["kind"] == "Primary"
+            and location["symbolic"]["key"]["Local"]["verbatim_path"] == name
+            for location in item["locations"]
+        )
+        for item in report
+    ):
+        sys.exit("No dangerous-triggers finding for this workflow. Check the rule, file, and commit.")
+    pair = [digest(repo + b"\0" + os.fsencode(name)), digest(Path(name).read_bytes())]
+    return pair, digest(json.dumps(report, sort_keys=True).encode())
+
+
 def agent_hashes(work):
     hashes = set()
     for name in ("config", "config-imports"):
@@ -99,12 +116,6 @@ def main():
     work = args.work.resolve()
     check_target(work, args.sha, args.tool, args.file)
     repo = args.repo.encode()
-    if args.tool == "trigger":
-        if args.scan:
-            sys.exit("Read the trigger guide first. This tool cannot run zizmor.")
-        key = digest(repo + b"\0" + os.fsencode(args.file))
-        print(json.dumps([key, digest(Path(args.file).read_bytes())]))
-        return
     reports = work / "reports"
     if not args.scan and not reports.is_dir():
         sys.exit("Run the same command with --scan first. Read the reports in private.")
@@ -121,12 +132,16 @@ def main():
             sys.exit("Scan failed. Check the tool setup and use a fresh review folder.")
     if reports.is_symlink():
         sys.exit("Use the original reports folder.")
-    if args.tool == "skill":
+    if args.tool == "trigger":
+        pair, report_hash = trigger_result(reports, repo, args.file)
+        pin = json.loads((scripts.parent / ".config/security-tools.json").read_bytes())["zizmor"]
+        entries = [pair, report_hash, pin]
+    elif args.tool == "skill":
         entries = {"skillspector": [skill_hash(reports, args.file)]}
     else:
         entries = {"agentshield": agent_hashes(reports)}
     stamp = reports / "review.sha256"
-    expected = digest(json.dumps([args.repo, args.sha, args.file, entries]).encode())
+    expected = digest(json.dumps([args.repo, args.sha, args.tool, args.file, entries]).encode())
     if args.scan:
         with stamp.open("x") as stream:
             stream.write(expected)
@@ -134,6 +149,9 @@ def main():
         return
     if stamp.is_symlink() or not stamp.is_file() or stamp.read_text() != expected:
         sys.exit("The scan no longer matches this request. Start a fresh review.")
+    if args.tool == "trigger":
+        print(json.dumps(pair))
+        return
     print("scripts/baselines/" + digest(repo) + ".json")
     print(json.dumps(entries, indent=2))
 

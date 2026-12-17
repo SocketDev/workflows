@@ -131,7 +131,8 @@ def scan_skills(manifests):
                     coverage = policy["validate_skill"](report)
                     if status == 0 and (report["issues"] or not coverage["is_complete"]):
                         raise ValueError("Inconsistent scan status")
-                    if status == 1 and policy["skill_report"](manifest, report) in known:
+                    if (status == 1 and coverage["is_complete"] and report["issues"]
+                            and policy["skill_report"](manifest, report) in known):
                         print(f"Existing findings for {manifest!r}: {len(report['issues'])}, "
                               f"coverage: {coverage['status']}")
                         continue
