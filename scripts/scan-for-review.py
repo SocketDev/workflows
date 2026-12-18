@@ -14,7 +14,13 @@ def skill(work, manifest):
     scan = runpy.run_path(str(scripts / "scan-skills.py"))
     # A local review must not send package names to a remote service.
     os.environ.update(SOCKET_LIVE_OSV="false", OTEL_SDK_DISABLED="true", LANGSMITH_TRACING="false")
-    if scan["scan_one"](scan["load_scanner"](), manifest, work / "skill.json") not in (0, 1):
+    output = work / "skill.json"
+    status = scan["scan_one"](scan["load_scanner"](), manifest, output)
+    if status not in (0, 1):
+        sys.exit(1)
+    report = json.loads(output.read_bytes())
+    blocked = bool(report["issues"]) or not report["analysis_completeness"]["is_complete"]
+    if status != int(blocked):
         sys.exit(1)
 
 

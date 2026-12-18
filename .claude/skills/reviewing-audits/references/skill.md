@@ -1,13 +1,14 @@
 # Check a skill
 
-Check out SocketDev/workflows at the commit in this page’s URL.
-Then [set up a clean copy](setup.md) of the repo the job checked.
+Use the [setup guide](setup.md) to get the code the job checked.
+Use Linux x64 with `curl` and `pip` for Python 3.12.
 
-Use Linux x64 with curl and pip for Python 3.12. This scan uses the same
-local lists as the default job. If the job used live OSV checks, stop and
-ask an owner to match those settings in private.
+This scan uses local lists. If the job used live OSV data, stop.
+Ask an owner to match the job in private.
 
-1. Set up the tool in the new folder. Run from `workflows`.
+## Set up the scan
+
+Run these steps from `workflows`. Use the same shell as before.
 
 ```sh
 export RUNNER_TEMP="$work"
@@ -15,29 +16,69 @@ bash scripts/install-scanners.sh skillspector
 bash scripts/skillspector/apply-backport.sh
 ```
 
-2. At the prompt, paste the path from **Scan tracked skills**.
-   Start at the repo root. Keep `SKILL.md` at the end. Leave off the quotes.
+Find the path in **Scan tracked skills**. Start at the repo root.
+Keep `SKILL.md` at the end. Leave out the quotes.
 
 ```sh
 IFS= read -r -p 'Path to SKILL.md: ' file
 python="$work/security-tools/bin/python"
+```
+
+To see what changed, [compare two commits](#compare-two-commits).
+For a review hash, use the steps below.
+
+## Check each alert
+
+```sh
 "$python" -I scripts/review-audit.py "$work" "$repo" "$sha" skill "$file" --scan
 ```
 
-3. Read `$work/reports/skill.json` in private. Check each alert against the
-   whole folder, including scripts. If the scan is incomplete, open
-   `analysis_completeness.ledger_exceptions` in the report to find what it missed.
-   - For a bad file path, fix the path and scan again. If the skill makes
-     the file when it runs, check whether the scanner mistook it for an input.
-   - If the tool could not read some code, open the lines in the report. Fix
-     any bad code. If the code is valid, ask a scanner maintainer to check it.
-   - Keep the report and private files out of public issues. Scan again once
-     the gaps are fixed. If you cannot tell what the code does, stop.
-4. Once the scan is complete and all alerts are safe, run it again without `--scan`.
+In private, check each alert in `$work/reports/skill.json`.
+Read the whole skill and the scripts it calls.
+
+If the scan has gaps, see `analysis_completeness.ledger_exceptions`.
+
+- Check the path and case. Does the skill make the file as it runs?
+- If the tool can't read the code, check the lines it lists.
+  Fix bad code. For valid code, ask the tool owner for help in private.
+- Fix each gap. Scan the new commit in a fresh folder.
+  Stop if you're unsure what the code does.
+
+Run this only if the scan has no gaps and all alerts are safe.
 
 ```sh
 "$python" -I scripts/review-audit.py "$work" "$repo" "$sha" skill "$file"
 ```
 
-You should see a file name and a `skillspector` list with one hash.
-It covers the folder, the alerts, and what the scan checked.
+Look for a file name and one hash in `skillspector`.
+The hash covers the skill files, alerts, and scan status.
+
+## Compare two commits
+
+This mode gives no review hash.
+The skill must have the same path at both commits. For a new or moved
+skill, [check each alert](#check-each-alert) on the PR commit.
+
+[Set up the scan](#set-up-the-scan) first. Use the full base commit ID
+from the PR run. Run this in place of `--scan`.
+
+```sh
+IFS= read -r -p 'Base commit ID: ' base
+[[ "$base" =~ ^[0-9a-f]{40}$ ]] || exit 1
+git -C "$work/target" fetch --depth=1 origin "$base"
+"$python" -I scripts/review-audit.py "$work" "$repo" "$sha" skill "$file" --compare "$base"
+```
+
+Keep `$work/comparison` private. It holds the base code and both reports.
+If a scan fails or has gaps, fix the cause. Try again in a new folder.
+
+Read `changes.json` with `base/skill.json` and `head/skill.json`.
+Each number points to an alert in `issues`. Count from zero.
+
+- `added` points to the PR scan. `removed` points to the base scan.
+- Pairs list the base first, then the PR. The tool pairs exact matches first.
+  For a line move, the tool needs a fingerprint and one match per side.
+- One pair left for a rule and file counts as `changed`.
+  If more than one match fits, the tool lists the alerts apart.
+
+Check the steps near each alert, even for `unchanged` pairs.

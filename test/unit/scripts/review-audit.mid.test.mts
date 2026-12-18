@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import { repoRoot } from '../../../scripts/paths/repo.mts'
@@ -28,7 +28,11 @@ from pathlib import Path
 print("${secret}")
 print("${secret}", file=sys.stderr)
 reports = Path(sys.argv[1])
-shutil.copytree(reports.parent / "fixture", reports, dirs_exist_ok=True)
+source = reports.parent / "fixture"
+if reports.parent.name == "comparison":
+    # Derive the side from the actual checkout, independently of the output path.
+    source = reports.parent.parent / "fixture" / Path("demo/SKILL.md").read_text()
+shutil.copytree(source, reports, dirs_exist_ok=True)
 `)
   mkdirSync(path.join(root, 'linters/bin'), { recursive: true })
   const pin = JSON.parse(readFileSync(path.join(root, '.config/security-tools/manifest.json'), 'utf8')).zizmor.version
@@ -57,12 +61,12 @@ exit 14
   git('init', '-q')
   git('add', '.')
   git('-c', 'user.name=example', '-c', 'user.email=test@example.org', 'commit', '-qm', 'test', '--no-gpg-sign')
-  const sha = git('rev-parse', 'HEAD').trim()
   function run(...args: string[]) {
     if (args[0] === 'trigger') {
       copyFileSync(path.join(repoRoot, 'scripts/scan-for-review.py'), path.join(tools, 'scan-for-review.py'))
     }
-    const result = spawnSync('python3.12', ['-I', script, root, repo, sha, ...args], { encoding: 'utf8' })
+    const head = git('rev-parse', 'HEAD').trim()
+    const result = spawnSync('python3.12', ['-I', script, root, repo, head, ...args], { encoding: 'utf8' })
     expect(result.stdout + result.stderr).not.toContain(secret)
     expect(result.stdout + result.stderr).not.toContain(repo)
     return result
@@ -72,7 +76,7 @@ exit 14
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).not.toMatch(/[0-9a-f]{64}/)
   }
-  return { root, target, run, scan }
+  return { root, target, run, scan, git }
 }
 
 test('only prints the trigger pair for the exact tracked workflow', async () => {
@@ -187,4 +191,147 @@ test('keeps the AgentShield report private and rejects a changed file or bad rep
   expect(run('claude').status).not.toBe(0)
   writeFileSync(path.join(root, 'reports/config.json'), '{')
   expect(run('claude').status).not.toBe(0)
+})
+
+const alert = (id: string, match: string, line = 1) => ({
+  id, category: 'example', severity: 'HIGH', finding: secret, match_fingerprint: match,
+  location: { file: 'SKILL.md', start_line: line },
+  occurrences: [{ file: 'SKILL.md', start_line: line }],
+})
+
+async function comparison(baseIssues: unknown[], headIssues: unknown[]) {
+  const { root, target, git, run } = await fixture()
+  const pins = JSON.parse(readFileSync(path.join(root, '.config/security-tools/manifest.json'), 'utf8'))
+  const manifest = 'demo/SKILL.md'
+  function commit(side: string, issues: unknown[]) {
+    writeFileSync(path.join(target, manifest), side)
+    git('add', manifest)
+    git('-c', 'user.name=example', '-c', 'user.email=test@example.org', 'commit', '-qm', side, '--no-gpg-sign')
+    const dir = path.join(root, 'fixture', side)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'skill.json'), JSON.stringify({
+      skill: { origin: { source: './demo' } },
+      metadata: { skillspector_version: pins.skillspector.version },
+      execution_successful: true, issues,
+      analysis_completeness: { execution_successful: true, is_complete: true },
+    }))
+    return git('rev-parse', 'HEAD').trim()
+  }
+  const base = commit('base', baseIssues)
+  const head = commit('head', headIssues)
+  const compare = () => run('skill', manifest, '--compare', base)
+  const changes = path.join(root, 'comparison/changes.json')
+  return { root, base, head, compare, changes, run, git }
+}
+
+test('pairs exact matches before changes and keeps the comparison out of the exception path', async () => {
+  const { root, base, head, compare, changes, run, git } = await comparison(
+    [alert('a', 'old'), alert('a', 'same', 6), alert('b', 'gone'), alert('a', 'same')],
+    [alert('a', 'same', 9), alert('a', 'new'), alert('c', 'fresh'), alert('a', 'same')],
+  )
+  const result = compare()
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout).toContain('1 added, 1 removed, 1 changed, 2 unchanged')
+  expect(JSON.parse(readFileSync(changes, 'utf8'))).toEqual({
+    base, head, added: [2], removed: [2], changed: [[0, 1]], unchanged: [[1, 0], [3, 3]],
+  })
+  expect(git('rev-parse', 'HEAD').trim()).toBe(head)
+  expect(existsSync(path.join(root, 'reports'))).toBe(false)
+  expect(run('skill', 'demo/SKILL.md').status).not.toBe(0)
+  expect(compare().status).not.toBe(0)
+})
+
+test.each([
+  [[], [], '0 added, 0 removed, 0 changed, 0 unchanged'],
+  [[alert('a', 'old')], [], '0 added, 1 removed, 0 changed, 0 unchanged'],
+  [[], [alert('a', 'new')], '1 added, 0 removed, 0 changed, 0 unchanged'],
+  [[alert('a', 'a'), alert('a', 'b')], [alert('a', 'c')], '1 added, 2 removed, 0 changed, 0 unchanged'],
+])('compares complete scans without guessing ambiguous pairs (%#)', async (before, after, expected) => {
+  const { compare } = await comparison(before, after)
+  expect(compare().stdout).toContain(expected)
+})
+
+test('preserves exact locations and refuses to guess between repeated moves', async () => {
+  const { compare, changes } = await comparison(
+    [alert('a', 'same'), alert('a', 'same', 9), alert('b', 'same'), alert('b', 'same', 2)],
+    [alert('a', 'same', 9), alert('b', 'same', 3)],
+  )
+  const result = compare()
+  expect(result.status, result.stderr).toBe(0)
+  expect(JSON.parse(readFileSync(changes, 'utf8'))).toMatchObject({
+    added: [1], removed: [0, 2, 3], unchanged: [[1, 0]], changed: [],
+  })
+})
+
+test('ignores per-run IDs but catches changes in severity, evidence and occurrence count', async () => {
+  const noMatch = { ...alert('a', 'same'), match_fingerprint: null }
+  const repeated = alert('b', 'same')
+  const warning = alert('c', 'same')
+  const { compare, changes } = await comparison(
+    [{ ...noMatch, finding_id: 'first' }, repeated, warning, { ...noMatch, id: 'd' }],
+    [
+      { ...noMatch, finding_id: 'second' },
+      { ...repeated, occurrences: [...repeated.occurrences, { file: 'SKILL.md', start_line: 4 }] },
+      { ...warning, severity: 'CRITICAL' },
+      { ...noMatch, id: 'd', finding: 'new' },
+    ],
+  )
+  const result = compare()
+  expect(result.status, result.stderr).toBe(0)
+  expect(JSON.parse(readFileSync(changes, 'utf8'))).toMatchObject({
+    added: [], removed: [], unchanged: [[0, 0]], changed: [[1, 1], [2, 2], [3, 3]],
+  })
+})
+
+test.each([
+  { match_fingerprint: [] }, { match_fingerprint: null, occurrences: null },
+  { occurrences: [{ file: null, start_line: 1 }] }, { severity: null }, { finding: {} },
+])('rejects malformed evidence without printing it or publishing a delta (%#)', async invalid => {
+  const { compare, changes } = await comparison([], [{ ...alert('a', 'same'), ...invalid }])
+  const result = compare()
+  expect(result.status).not.toBe(0)
+  expect(result.stdout).toBe('')
+  expect(result.stderr).not.toContain('Traceback')
+  expect(existsSync(changes)).toBe(false)
+})
+
+test('explains when a skill has no base copy before starting a scan', async () => {
+  const { root, target, git, run } = await fixture()
+  const base = git('rev-parse', 'HEAD').trim()
+  const manifest = 'new/SKILL.md'
+  mkdirSync(path.join(target, 'new'))
+  writeFileSync(path.join(target, manifest), secret)
+  git('add', manifest)
+  git('-c', 'user.name=example', '-c', 'user.email=test@example.org', 'commit', '-qm', 'new', '--no-gpg-sign')
+  const result = run('skill', manifest, '--compare', base)
+  expect(result.status).not.toBe(0)
+  expect(result.stderr).toContain('missing from the base')
+  expect(existsSync(path.join(root, 'comparison'))).toBe(false)
+})
+
+test.each(['base', 'head'])('stops at incomplete %s coverage without publishing a delta', async side => {
+  const { root, compare, changes } = await comparison([], [])
+  const file = path.join(root, 'fixture', side, 'skill.json')
+  const report = JSON.parse(readFileSync(file, 'utf8'))
+  report.analysis_completeness.is_complete = false
+  writeFileSync(file, JSON.stringify(report))
+  const result = compare()
+  expect(result.status).not.toBe(0)
+  expect(result.stderr).toContain('Checking ' + side)
+  expect(result.stderr).toContain('missed part')
+  expect(existsSync(changes)).toBe(false)
+})
+
+test('requires a local base commit and a separate skill comparison', async () => {
+  const { run, root } = await fixture()
+  for (const args of [
+    ['skill', 'demo/SKILL.md', '--compare', '--help'],
+    ['skill', 'demo/SKILL.md', '--compare', 'HEAD'],
+    ['skill', 'demo/SKILL.md', '--compare', '0'.repeat(40)],
+    ['skill', 'demo/SKILL.md', '--compare', 'a'.repeat(40), '--scan'],
+    ['claude', '--compare', 'a'.repeat(40)],
+  ]) {
+    expect(run(...args).status).not.toBe(0)
+  }
+  expect(existsSync(path.join(root, 'comparison'))).toBe(false)
 })
