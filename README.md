@@ -40,6 +40,9 @@ For AgentShield and SkillSpector, start with the failed step.
 Use the guide in the log to see the full report in private.
 If the scan missed files or did not finish, fix the scan first.
 
+For a skill edit, [review what the changed step can do](.claude/skills/reviewing-audits/references/behavior.md).
+The guide shows how to check cleanup and recovery when two runs overlap.
+
 ### Pass only the secrets a called workflow needs
 
 Declare the secrets the called workflow needs. Pass them by name from the
