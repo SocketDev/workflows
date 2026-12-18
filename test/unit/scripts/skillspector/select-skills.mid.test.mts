@@ -105,6 +105,11 @@ def can_reuse():
     return select["trusted_base"]("SocketDev/example", "99", base, "main",
                                   receipt, api)
 matches = can_reuse()
+job["name"] = "Audit Repo Skills"
+assert can_reuse()
+job["name"] = "Other Skills"
+assert not can_reuse()
+job["name"] = "Audit Skills"
 for workflow in (None, False, 0, "11"):
     run["workflow_id"] = workflow
     assert not can_reuse(), "A missing or invalid workflow ID cannot prove coverage"
@@ -175,7 +180,7 @@ def trusted_base(*args):
     lookups.append(args[2])
     return verified
 
-def changed_skills(commit, names):
+def changed_skills(commit, names, env):
     assert commit == base and names == skills
     return skills if everything else skills[:1]
 

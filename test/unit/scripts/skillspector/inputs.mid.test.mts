@@ -210,3 +210,93 @@ else:
 `)
   }
 })
+
+test('a blobless checkout fetches only needed lists and checks their Git IDs', async () => {
+  const { root, write, base, commit, python } = await fixture()
+  write('README.md', 'docs')
+  const docs = commit()
+  write(guide, 'new text')
+  const edit = commit()
+  write('one/SKILL.md', 'updated skill')
+  const direct = commit()
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root })
+  git('config', 'uploadpack.allowFilter', 'true')
+  git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+  python(`
+import subprocess
+from types import SimpleNamespace
+
+selector = runpy.run_path(str(scripts / "skillspector/select-skills.py"))
+scope = selector["shared_changes"].__globals__
+elapsed = 0.0
+scope["time"] = SimpleNamespace(monotonic=lambda: elapsed)
+git = selector["git"]
+base, docs, edit, direct = sys.argv[2:]
+lists = {}
+oids = {}
+for name in ("one", "two"):
+    oid = git("rev-parse", "HEAD:" + name + "/SKILL.inputs.json").strip().decode()
+    lists[oid] = git("cat-file", "blob", oid)
+    oids[name] = oid
+origin = Path.cwd().as_uri()
+git("init", "-q", "clone")
+os.chdir("clone")
+git("remote", "add", "origin", origin)
+git("fetch", "--depth=1", "--filter=blob:none", "origin", base, docs, edit, direct)
+skills = [b"one/SKILL.md", b"two/SKILL.md", b"other/SKILL.md"]
+env = dict(GH_TOKEN="test-token", GITHUB_REPOSITORY="SocketDev/example")
+calls = []
+output = subprocess.check_output
+def mock(args, **kwargs):
+    global elapsed
+    if args[0] != "curl":
+        if failure == "budget" and len(calls) == 1 and args[1:3] == ["cat-file", "-s"]:
+            elapsed += 0.75
+        return output(args, **kwargs)
+    assert args[-1].startswith("https://api.github.com/repos/SocketDev/example/git/blobs/")
+    assert "test-token" not in " ".join(args)
+    assert b"test-token" in kwargs["input"]
+    assert args[args.index("--max-filesize") + 1] == "65536"
+    oid = args[-1].split("/")[-1]
+    calls.append(oid)
+    if failure == "timeout":
+        raise subprocess.TimeoutExpired(args, 1)
+    if failure == "wrong":
+        return b'["unrelated"]'
+    if failure == "oversized":
+        return b" " * 65537
+    if failure == "budget":
+        curl_timeout = float(args[args.index("--max-time") + 1])
+        assert curl_timeout == min(2, 3 - elapsed)
+        assert kwargs["timeout"] == 3 - elapsed
+        if len(calls) == 1:
+            elapsed = 2.0
+        else:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+    return lists[oid]
+
+subprocess.check_output = mock
+def check(rev, expected, expected_calls=lists, since=base):
+    git("update-ref", "--no-deref", "HEAD", rev)
+    git("read-tree", "HEAD")
+    assert selector["changed_skills"](since, skills, env) == expected
+    assert sorted(calls) == sorted(expected_calls)
+    calls.clear()
+
+failure = None
+check(docs, [])
+check(direct, skills[:1], [oids["two"]], since=edit)
+check(edit, skills[:1])
+for failure in ("timeout", "wrong", "oversized"):
+    check(edit, skills[:2])
+failure = "budget"
+check(edit, skills[:2])
+failure = None
+elapsed = 0.0
+scope["MAX_LIST_FETCHES"] = 1
+assert selector["changed_skills"](base, skills, env) == skills[:2]
+assert len(calls) == 1
+assert not Path("one/SKILL.inputs.json").exists()
+assert b"?" in git("rev-list", "--objects", "--missing=print", "HEAD")
+`, base, docs, edit, direct)
+})
