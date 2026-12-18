@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -101,24 +102,67 @@ def scan_one(scan, manifest, output=None):
         sys.argv.extend(["--format", "json", "--output", str(output)])
     # Console entry points may return a status or raise SystemExit.
     try:
-        return scan()
+        with open(os.devnull, "w") as quiet, redirect_stdout(quiet), redirect_stderr(quiet):
+            return scan()
     except SystemExit as exit_status:
         return exit_status.code
 
 
 def explain_incomplete_scan(manifest, coverage):
-    print(f"Incomplete scan for {manifest!r}.", file=sys.stderr)
+    print(f"Incomplete scan for {manifest!r}. SkillSpector could not check all inputs. "
+          "The coverage gap needs review before this check can pass.", file=sys.stderr)
     entries = coverage.get("ledger_exceptions")
     if isinstance(entries, list):
         codes = [entry.get("reason_code") for entry in entries if isinstance(entry, dict)]
         if "reference_missing" in codes or "reference_unresolved" in codes:
-            print("  File reference: Fix the path if it points to the wrong file. "
-                  "Check the guide for files made when the skill runs.", file=sys.stderr)
+            print(f"  {manifest!r}: SkillSpector could not resolve a file reference. Check the path and case. "
+                  "If the file is generated at runtime, check how the skill declares it.", file=sys.stderr)
         if "static_parse_limit" in codes:
-            print("  Code check: Open the cited lines. If valid code still fails, "
-                  "ask a scanner maintainer to check it.", file=sys.stderr)
-    print("  Follow the skill scan guide below. Open analysis_completeness.ledger_exceptions "
+            print(f"  {manifest!r}: SkillSpector could not parse part of a file. Check for invalid syntax. "
+                  "If the syntax is valid, share a private reproduction with a scanner maintainer.", file=sys.stderr)
+    print(f"  {manifest!r}: Follow the skill scan guide below. Open analysis_completeness.ledger_exceptions "
           "in the private report for the file and line.", file=sys.stderr)
+
+
+def explain_skill_findings(manifest, issues):
+    print(f"Review new or changed findings for {manifest!r}. The scan finished, but "
+          f"{len(issues)} alerts need review.", file=sys.stderr)
+    rules = {
+        "EA2": (
+            "SkillSpector flagged text or code that may let a risky step run without approval.",
+            "Check who can approve that step. Change only the instruction or command that grants the access.",
+        ),
+        "TM1": (
+            "SkillSpector flagged a command or argument that may grant broad access or act on the wrong target.",
+            "Check the actual command, flags, and target. Narrow them if the action reaches further than intended.",
+        ),
+    }
+    surfaces = ("code", "instructions", "docs", "tests", "comments", "config")
+    shown = set()
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        raw_code = issue.get("id")
+        code = raw_code if isinstance(raw_code, str) and raw_code in rules else "Other skill alert"
+        why, fix = rules.get(code, ("", "Use the private report to check the rule before changing the skill."))
+        surface = issue.get("surface")
+        kind = f" ({surface})" if surface in surfaces else ""
+        location = issue.get("location")
+        where = " in the skill folder"
+        if isinstance(location, dict):
+            where = " in SKILL.md" if location.get("file") == "SKILL.md" else " in a skill file"
+            line = location.get("start_line")
+            if type(line) is int and 0 < line < 1_000_000_000:
+                where += f" at line {line}"
+        severity = issue.get("severity")
+        level = f" ({severity})" if severity in ("LOW", "MEDIUM", "HIGH", "CRITICAL") else ""
+        details = f"{why} {fix}" if why else fix
+        message = f"  {manifest!r}: {code}{level}{where}{kind}. {details}"
+        if message not in shown:
+            print(message, file=sys.stderr)
+            shown.add(message)
+    print(f"  {manifest!r}: In the private JSON report, check issues[].id and issues[].location "
+          "for the exact rule, file, and line.", file=sys.stderr)
 
 
 def scan_skills(manifests):
@@ -134,13 +178,20 @@ def scan_skills(manifests):
         manifest = os.fsdecode(name)
         file = Path(manifest)
         if file.is_symlink() or not file.is_file():
-            print(f"Expected a regular skill manifest: {manifest!r}", file=sys.stderr)
+            print(f"Expected a regular skill manifest: {manifest!r}. The selected path is missing or is not "
+                  "a regular file. Check that the audited commit tracks the skill at that exact path.", file=sys.stderr)
             failure = failure or 1
             continue
         print(f"Scanning skill {manifest!r}", file=sys.stderr, flush=True)
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "report.json"
-            status = scan_one(scan, manifest, output)
+            try:
+                status = scan_one(scan, manifest, output)
+            except Exception:
+                print(f"SkillSpector crashed for {manifest!r}. Run the private scan to check the cause.",
+                      file=sys.stderr)
+                failure = failure or 1
+                continue
             if status in (0, 1):
                 try:
                     report = json.loads(output.read_bytes())
@@ -161,14 +212,30 @@ def scan_skills(manifests):
                         explain_incomplete_scan(manifest, coverage)
                         failure = failure or 1
                         continue
-                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-                    print(f"Invalid skill report for {manifest!r}", file=sys.stderr)
+                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+                    if isinstance(error, FileNotFoundError):
+                        reason = "The scanner did not write a report. Check its install and inputs."
+                    elif isinstance(error, json.JSONDecodeError):
+                        reason = "The scanner wrote invalid JSON. Check the pinned tool and retry."
+                    elif isinstance(error, subprocess.CalledProcessError):
+                        reason = "Git could not read the files for the saved-review check. Check the checkout."
+                    else:
+                        reason = "The report lacks valid findings or coverage data, or conflicts with the exit status."
+                    print(f"Invalid skill report for {manifest!r} (exit {status}). {reason}", file=sys.stderr)
                     failure = failure or 1
                     continue
                 if status and report["issues"]:
-                    print(f"Review new or changed findings for {manifest!r}", file=sys.stderr)
+                    explain_skill_findings(manifest, report["issues"])
                 elif status:
-                    print(f"SkillSpector failed for {manifest!r}. Check the private report.", file=sys.stderr)
+                    print(f"SkillSpector returned exit {status} for {manifest!r} without reporting a finding. "
+                          "Check the private report and reproduce the scan before editing the skill.", file=sys.stderr)
+            elif status:
+                exit_label = str(status) if type(status) is int else "non-numeric exit"
+                print(f"SkillSpector could not finish for {manifest!r} ({exit_label}). "
+                      "The job has no verified result for this skill. Check the pinned install and retry.",
+                      file=sys.stderr)
+                if not isinstance(status, int):
+                    status = 1
         if status and not failure:
             failure = status
     if failure:

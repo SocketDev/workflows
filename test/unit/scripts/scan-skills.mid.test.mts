@@ -12,6 +12,8 @@ test.each([
   ['live', 1, 0],
   ['exit', 12, 3],
   ['return', 3, 3],
+  ['message', 1, 3],
+  ['crash', 1, 3],
   ['bad-manifests', 1, 3],
 ])('SkillSpector console entry point handles %s', async (mode, code, count) => {
   const { root } = await temporaryRepo()
@@ -51,12 +53,19 @@ def main():
         else:
             json.dump(dict(execution_successful=True, issues=[],
                 analysis_completeness=dict(execution_successful=True, is_complete=True)), f)
-    print(json.dumps([calls, *sys.argv]))
+    with open("calls.jsonl", "a") as f:
+        print(json.dumps([calls, *sys.argv]), file=f)
+    print("private scanner evidence")
+    print("private scanner evidence", file=sys.stderr)
     if calls == 2:
         if os.environ["MODE"] == "exit":
             sys.exit(12)
         if os.environ["MODE"] == "return":
             return 3
+        if os.environ["MODE"] == "message":
+            sys.exit("private scanner evidence")
+        if os.environ["MODE"] == "crash":
+            raise RuntimeError("private scanner evidence")
     sys.exit(0)
 `,
   )
@@ -103,7 +112,14 @@ def main():
     expect(result.stderr).toContain("Expected a regular skill manifest: 'missing/SKILL.md'")
     expect(result.stderr).toContain("Expected a regular skill manifest: 'linked/SKILL.md'")
   }
-  const calls = result.stdout
+  if (['exit', 'return', 'message'].includes(String(mode))) {
+    expect(result.stderr).toContain("SkillSpector could not finish for 'path with space/SKILL.md'")
+  }
+  if (mode === 'crash') {
+    expect(result.stderr).toContain("SkillSpector crashed for 'path with space/SKILL.md'")
+  }
+  expect(result.stdout + result.stderr).not.toContain('private scanner evidence')
+  const calls = (count ? await fs.readFile(path.join(root, 'calls.jsonl'), 'utf8') : '')
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -157,7 +173,18 @@ scanner = runpy.run_path("scan-skills.py")
 report = {
     "execution_successful": True,
     "issues": [{
-        "category": "test", "severity": "high", "finding": "sample",
+        "id": "TM1", "category": "Tool Misuse", "severity": "HIGH", "surface": "instructions",
+        "location": {"file": "SKILL.md", "start_line": 11},
+        "finding": "private scan evidence",
+        "match_fingerprint": None, "occurrences": [],
+    }, {
+        "id": "EA2", "category": "Excessive Agency", "severity": "private scan evidence",
+        "location": {"file": "private scan evidence", "start_line": "private scan evidence"},
+        "finding": "private scan evidence",
+        "match_fingerprint": None, "occurrences": [],
+    }, {
+        "id": "private scan evidence", "category": "test", "severity": "HIGH",
+        "finding": "private scan evidence",
         "match_fingerprint": None, "occurrences": [],
     }] if sys.argv[2] == "true" else [],
     "analysis_completeness": {
@@ -198,15 +225,20 @@ scanner["scan_skills"](Path("manifests"))
   } else if (!complete) {
     expect(result.stderr).toContain("Incomplete scan for 'demo/SKILL.md'")
     expect(result.stderr).toContain('analysis_completeness.ledger_exceptions')
-    expect(result.stderr.includes('File reference')).toBe(Boolean(list))
-    expect(result.stderr.includes('Code check')).toBe(Boolean(list))
+    expect(result.stderr.includes("'demo/SKILL.md': SkillSpector could not resolve a file reference")).toBe(Boolean(list))
+    expect(result.stderr.includes("'demo/SKILL.md': SkillSpector could not parse part of a file")).toBe(Boolean(list))
     expect(result.stderr).not.toContain('Review new or changed findings')
   } else if (status && hasIssue) {
     expect(result.stderr).toContain('Review new or changed findings')
+    expect(result.stderr).toContain("'demo/SKILL.md': TM1 (HIGH) in SKILL.md at line 11 (instructions).")
+    expect(result.stderr).toContain("'demo/SKILL.md': EA2 in a skill file.")
+    expect(result.stderr).toContain("'demo/SKILL.md': Other skill alert (HIGH) in the skill folder.")
+    expect(result.stderr).toContain('issues[].id and issues[].location')
   } else if (status) {
-    expect(result.stderr).toContain('Check the private report')
+    expect(result.stderr).toContain('without reporting a finding')
   } else {
     expect(result.stdout).toContain('Existing findings')
+    expect(result.stderr).not.toContain('TM1')
   }
 })
 

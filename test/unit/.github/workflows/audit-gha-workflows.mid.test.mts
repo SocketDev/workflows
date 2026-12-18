@@ -527,12 +527,9 @@ test('names failed scans and keeps both zizmor results in the last step', () => 
   expect(result.stdout).toContain(auditGuide)
   expect(result.stdout).toContain('Check workflow syntax')
   expect(result.stdout).not.toContain('Check workflow policy')
-  expect(result.stdout).toContain('Scan Claude configuration')
-  expect(result.stdout).toContain('A local scan may differ from CI')
-  expect(result.stdout).toContain('Keep the report private')
-  expect(result.stdout.split('\n').filter(line => line.includes(auditReview))).toEqual([
-    expect.stringMatching(/^::error::AgentShield/),
-  ])
+  expect(result.stdout).toContain(
+    "Open 'Scan Claude configuration' for the reason, scanned commit, and private scan steps.",
+  )
   expect(result.stdout).toContain('Audit workflow security')
   expect(result.stdout).toContain('zizmor offline scan: build.yml:4 [dangerous-triggers]')
   expect(result.stdout).toContain('zizmor online scan: Scanner stopped with exit code 1')
@@ -693,6 +690,7 @@ test('links to the skill guide at the workflow commit', async () => {
 
 test.each([
   [124, 'SkillSpector exceeded the 15-minute scan limit.'],
+  [137, 'Check the job time and runner logs'],
   [2, 'Fix the first scan error'],
   [1, 'Check the messages above for scan gaps or new findings'],
   [0, ''],
@@ -706,12 +704,24 @@ test.each([
     env: {
       PATH: root + path.delimiter + process.env.PATH, RUNNER_TEMP: root,
       WORKFLOW_TOOLS: repoRoot, AUDIT_GUIDE: auditGuide, AUDIT_SKILL_GUIDE: skillGuide, AUDIT_REVIEW: auditReview,
+      GITHUB_SHA: 'b'.repeat(40), GITHUB_RUN_ID: '24', GITHUB_RUN_ATTEMPT: '2',
+      SOCKET_LIVE_OSV: code === 2 ? 'true' : 'false',
     },
   })
   expect(result.status).toBe(code)
   expect(result.stdout.split('\n').slice(0, 2)).toEqual(['--kill-after=5s', '15m'])
   expect(result.stdout.includes(skillGuide)).toBe(code !== 0)
   expect(result.stdout).not.toContain(auditGuide)
+  if (code) {
+    expect(result.stdout).toMatch(/Scanner: skillspector \(\d+\.\d+\.\d+, static scan, /)
+    expect(result.stdout).toContain(code === 2 ? 'live OSV' : 'bundled advisories')
+    expect(result.stdout).toContain(`Scanned commit: ${'b'.repeat(40)}`)
+    expect(result.stdout).toMatch(/Workflow commit: [0-9a-f]{40}/)
+    expect(result.stdout).toContain('GitHub run: 24, attempt 2')
+    expect(result.stdout).toMatch(/Failure time \(UTC\): \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
+  } else {
+    expect(result.stdout).not.toContain('Scanner:')
+  }
   const error = result.stdout.split('\n').find(line => line.startsWith('::error::')) ?? ''
   expect(error).not.toContain(auditReview)
   if (code) expect(error).toContain(hint)

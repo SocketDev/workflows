@@ -91,6 +91,7 @@ async function runner(
     'scripts/workflows/audit/agentshield/scan.sh',
     'scripts/workflows/audit/jactionlint/check-policy.sh',
     'scripts/workflows/audit/skillspector/scan.sh',
+    'scripts/workflows/audit/failure-context.sh',
     '.config/security-tools/agentshield/package.json',
     '.config/security-tools/agentshield/package-lock.json',
   ]
@@ -270,6 +271,9 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
   expect(env.AUDIT_REVIEW).toContain('open a PR in SocketDev/workflows')
   expect(env.AUDIT_REVIEW).toContain('Keep private details out')
   expect(env.AUDIT_REVIEW).toContain('/reviewing-audits')
+  expect(env.AUDIT_SKILL_GUIDE).toBe(
+    `https://github.com/SocketDev/workflows/blob/${workflowSha}/.claude/skills/reviewing-audits/references/skill.md`,
+  )
   expect(env.AUDIT_REVIEW).toContain(
     `https://github.com/SocketDev/workflows/blob/${workflowSha}/README.md#ask-for-an-exception`,
   )
@@ -390,8 +394,8 @@ test('leaves an unrelated file out of a checkout with no scanner inputs', async 
   expect(readdirSync(target)).toEqual(['.git'])
 })
 
-function runAgentShield(root: string) {
-  file(root, 'bin/node', '#!/bin/sh\nexit 0\n', 0o755)
+function runAgentShield(root: string, projectionStatus = 0) {
+  file(root, 'bin/node', `#!/bin/sh\necho 'private projection evidence' >&2\nexit ${projectionStatus}\n`, 0o755)
   return spawnSync('bash', ['-c', workflowStep('Scan Claude configuration').run], {
     cwd: root,
     encoding: 'utf8',
@@ -399,23 +403,44 @@ function runAgentShield(root: string) {
       PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH,
       GITHUB_REPOSITORY: 'SocketDev/workflows',
       GITHUB_WORKSPACE: root,
+      GITHUB_SHA: 'c'.repeat(40),
       RUNNER_TEMP: root,
       WORKFLOW_TOOLS: repoRoot,
     },
   })
 }
 
-test('AgentShield reports counts without leaking evidence or masking failure', async () => {
+test.each([true, false])('AgentShield explains a failed scan without leaking evidence (valid=%s)', async valid => {
   const { root } = await temporaryRepo()
   const token = 'synthetic-credential'
   const counts = { filesScanned: 1, totalFindings: 1, critical: 1, high: 0, medium: 0, low: 0, info: 0 }
-  const report = JSON.stringify({ summary: counts, evidence: token })
+  const report = valid ? JSON.stringify({ summary: counts, evidence: token }) : `{${token}`
   file(root, '.config/security-tools/agentshield/node_modules/.bin/agentshield',
     `#!/bin/sh\necho '${report}'\necho '${token}' >&2\nexit 12\n`, 0o755)
   const result = runAgentShield(root)
-  expect(result.status).toBe(12)
-  expect(result.stderr).toBe('')
-  expect(JSON.parse(result.stdout)).toEqual(counts)
+  expect(result.stdout + result.stderr).not.toContain(token)
+  expect(result.stderr).toMatch(/Scanner: ecc-agentshield \(\d+\.\d+\.\d+, projected Claude inputs\)/)
+  expect(result.stderr).toContain(`Scanned commit: ${'c'.repeat(40)}`)
+  expect(result.stderr).toContain('references/config.md')
+  if (valid) {
+    expect(result.status).toBe(12)
+    expect(result.stderr).toContain('AgentShield could not finish (exit 12)')
+    expect(JSON.parse(result.stdout)).toEqual(counts)
+  } else {
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('AgentShield did not produce a valid report')
+  }
+})
+
+test('an AgentShield projection failure still shows how to reproduce', async () => {
+  const { root } = await temporaryRepo()
+  const result = runAgentShield(root, 7)
+  expect(result.status).toBe(7)
+  expect(result.stderr).not.toContain('private projection evidence')
+  expect(result.stderr).toContain('Check the settings JSON, hook paths, and links')
+  expect(result.stderr).toContain('AgentShield phase: Collect Claude files (exit 7)')
+  expect(result.stderr).toContain(`Scanned commit: ${'c'.repeat(40)}`)
+  expect(result.stderr).toContain('references/config.md')
 })
 
 test.each([0, 2])('the import scan keeps its own exit status (%s)', async importStatus => {
