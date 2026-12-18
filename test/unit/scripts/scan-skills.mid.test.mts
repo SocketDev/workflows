@@ -14,6 +14,7 @@ test.each([
   ['return', 3, 3],
   ['message', 1, 3],
   ['crash', 1, 3],
+  ['no-status', 1, 3],
   ['bad-manifests', 1, 3],
 ])('SkillSpector console entry point handles %s', async (mode, code, count) => {
   const { root } = await temporaryRepo()
@@ -65,7 +66,9 @@ def main():
         if os.environ["MODE"] == "message":
             sys.exit("private scanner evidence")
         if os.environ["MODE"] == "crash":
-            raise RuntimeError("private scanner evidence")
+            raise ValueError("private scanner evidence")
+        if os.environ["MODE"] == "no-status":
+            return None
     sys.exit(0)
 `,
   )
@@ -112,7 +115,7 @@ def main():
     expect(result.stderr).toContain("Expected a regular skill manifest: 'missing/SKILL.md'")
     expect(result.stderr).toContain("Expected a regular skill manifest: 'linked/SKILL.md'")
   }
-  if (['exit', 'return', 'message'].includes(String(mode))) {
+  if (['exit', 'return', 'message', 'no-status'].includes(String(mode))) {
     expect(result.stderr).toContain("SkillSpector could not finish for 'path with space/SKILL.md'")
   }
   if (mode === 'crash') {
@@ -227,15 +230,15 @@ scanner["scan_skills"](Path("manifests"))
     expect(result.stderr).toContain('analysis_completeness.ledger_exceptions')
     expect(result.stderr.includes("'demo/SKILL.md': SkillSpector could not resolve a file reference")).toBe(Boolean(list))
     expect(result.stderr.includes("'demo/SKILL.md': SkillSpector could not parse part of a file")).toBe(Boolean(list))
-    expect(result.stderr).not.toContain('Review new or changed findings')
+    expect(result.stderr).not.toContain('Check the alerts for')
   } else if (status && hasIssue) {
-    expect(result.stderr).toContain('Review new or changed findings')
+    expect(result.stderr).toContain('Check the alerts for')
     expect(result.stderr).toContain("'demo/SKILL.md': TM1 (HIGH) in SKILL.md at line 11 (instructions).")
     expect(result.stderr).toContain("'demo/SKILL.md': EA2 in a skill file.")
     expect(result.stderr).toContain("'demo/SKILL.md': Other skill alert (HIGH) in the skill folder.")
     expect(result.stderr).toContain('issues[].id and issues[].location')
   } else if (status) {
-    expect(result.stderr).toContain('without reporting a finding')
+    expect(result.stderr).toContain('but listed no alerts')
   } else {
     expect(result.stdout).toContain('Existing findings')
     expect(result.stderr).not.toContain('TM1')

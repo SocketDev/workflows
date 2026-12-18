@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 from collections import defaultdict
@@ -98,6 +99,11 @@ def skill_report(manifest, report):
     ])
     if not tree:
         raise ValueError("Missing skill tree")
+    declaration = os.fsencode(Path(manifest).with_name("SKILL.inputs.json"))
+    if b"\t" + declaration + b"\0" in tree:
+        inputs = runpy.run_path(str(Path(__file__).parent / "skillspector/inputs.py"))
+        shared, _ = inputs["tracked_inputs"](manifest)
+        tree += b"\0shared-inputs\0" + shared
     rows = [[coverage["status"], sorted(coverage["limitations"])]]
     for issue in report["issues"]:
         rows.append([issue[key] for key in (

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -85,21 +85,51 @@ def load_scanner():
         if not callable(supply.query_batch):
             raise RuntimeError("Unsupported SkillSpector OSV provider")
         supply.query_batch = local_query
-        print("Using bundled dependency advisories only", file=sys.stderr)
+        print("Using local lists to check packages", file=sys.stderr)
     commands = distribution("skillspector").entry_points.select(
         group="console_scripts"
     )
     return commands["skillspector"].load()
 
 
-def scan_one(scan, manifest, output=None):
+class SharedInputError(ValueError):
+    """The declared files could not be staged or verified."""
+
+
+def scan_one(scan, manifest, output):
+    declaration = Path(manifest).with_name("SKILL.inputs.json")
+    if not declaration.exists() and not declaration.is_symlink():
+        return run_scanner(scan, manifest, output)
+
+    inputs = runpy.run_path(str(Path(__file__).parent / "skillspector/inputs.py"))
+    report_path = Path(output).absolute()
+    with tempfile.TemporaryDirectory() as temp:
+        try:
+            expected = inputs["project_skill"](manifest, temp)
+        except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as error:
+            raise SharedInputError("Could not stage shared files") from error
+        with chdir(temp):
+            status = run_scanner(scan, manifest, report_path)
+    if type(status) is not int:
+        raise SharedInputError("Missing scanner status")
+    if status in (0, 1):
+        try:
+            report = json.loads(report_path.read_bytes())
+            seen = {component["path"] for component in report["components"]}
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            raise SharedInputError("Invalid shared file coverage") from error
+        if not all(isinstance(path, str) and path for path in seen) or not expected.issubset(seen):
+            raise SharedInputError("Missing shared files in scan")
+    return status
+
+
+def run_scanner(scan, manifest, output):
     directory = os.path.dirname("./" + manifest)
     sys.argv = [
         "skillspector", "scan", directory, "--no-llm",
         "--fail-on-findings", "--fail-on-incomplete",
+        "--format", "json", "--output", str(output),
     ]
-    if output:
-        sys.argv.extend(["--format", "json", "--output", str(output)])
     # Console entry points may return a status or raise SystemExit.
     try:
         with open(os.devnull, "w") as quiet, redirect_stdout(quiet), redirect_stderr(quiet):
@@ -110,31 +140,30 @@ def scan_one(scan, manifest, output=None):
 
 def explain_incomplete_scan(manifest, coverage):
     print(f"Incomplete scan for {manifest!r}. SkillSpector could not check all inputs. "
-          "The coverage gap needs review before this check can pass.", file=sys.stderr)
+          "Find out what the scan missed.", file=sys.stderr)
     entries = coverage.get("ledger_exceptions")
     if isinstance(entries, list):
         codes = [entry.get("reason_code") for entry in entries if isinstance(entry, dict)]
         if "reference_missing" in codes or "reference_unresolved" in codes:
             print(f"  {manifest!r}: SkillSpector could not resolve a file reference. Check the path and case. "
-                  "If the file is generated at runtime, check how the skill declares it.", file=sys.stderr)
+                  "Does the skill make the file when it runs?", file=sys.stderr)
         if "static_parse_limit" in codes:
             print(f"  {manifest!r}: SkillSpector could not parse part of a file. Check for invalid syntax. "
-                  "If the syntax is valid, share a private reproduction with a scanner maintainer.", file=sys.stderr)
+                  "If the code is valid, show the tool owner how to repeat the scan in private.", file=sys.stderr)
     print(f"  {manifest!r}: Follow the skill scan guide below. Open analysis_completeness.ledger_exceptions "
           "in the private report for the file and line.", file=sys.stderr)
 
 
 def explain_skill_findings(manifest, issues):
-    print(f"Review new or changed findings for {manifest!r}. The scan finished, but "
-          f"{len(issues)} alerts need review.", file=sys.stderr)
+    print(f"Check the alerts for {manifest!r}. Alert count: {len(issues)}.", file=sys.stderr)
     rules = {
         "EA2": (
-            "SkillSpector flagged text or code that may let a risky step run without approval.",
-            "Check who can approve that step. Change only the instruction or command that grants the access.",
+            "A risky step may run without consent.",
+            "Who can approve it? Check the rule or command that grants access.",
         ),
         "TM1": (
-            "SkillSpector flagged a command or argument that may grant broad access or act on the wrong target.",
-            "Check the actual command, flags, and target. Narrow them if the action reaches further than intended.",
+            "A command may grant too much access or act on the wrong target.",
+            "Check the flags and target. Limit the command to the task.",
         ),
     }
     surfaces = ("code", "instructions", "docs", "tests", "comments", "config")
@@ -144,7 +173,7 @@ def explain_skill_findings(manifest, issues):
             continue
         raw_code = issue.get("id")
         code = raw_code if isinstance(raw_code, str) and raw_code in rules else "Other skill alert"
-        why, fix = rules.get(code, ("", "Use the private report to check the rule before changing the skill."))
+        why, fix = rules.get(code, ("", "Check the rule in the private report first."))
         surface = issue.get("surface")
         kind = f" ({surface})" if surface in surfaces else ""
         location = issue.get("location")
@@ -178,8 +207,8 @@ def scan_skills(manifests):
         manifest = os.fsdecode(name)
         file = Path(manifest)
         if file.is_symlink() or not file.is_file():
-            print(f"Expected a regular skill manifest: {manifest!r}. The selected path is missing or is not "
-                  "a regular file. Check that the audited commit tracks the skill at that exact path.", file=sys.stderr)
+            print(f"Expected a regular skill manifest: {manifest!r}. Check the path in the scanned commit. "
+                  "Use a file that Git tracks. Links won't work.", file=sys.stderr)
             failure = failure or 1
             continue
         print(f"Scanning skill {manifest!r}", file=sys.stderr, flush=True)
@@ -187,12 +216,17 @@ def scan_skills(manifests):
             output = Path(temp) / "report.json"
             try:
                 status = scan_one(scan, manifest, output)
+            except SharedInputError:
+                print(f"Could not check {manifest!r}. In private, check SKILL.inputs.json. "
+                      "Did Git track each file? Did the scan list each one?", file=sys.stderr)
+                failure = failure or 1
+                continue
             except Exception:
                 print(f"SkillSpector crashed for {manifest!r}. Run the private scan to check the cause.",
                       file=sys.stderr)
                 failure = failure or 1
                 continue
-            if status in (0, 1):
+            if type(status) is int and status in (0, 1):
                 try:
                     report = json.loads(output.read_bytes())
                     coverage = policy["validate_skill"](report)
@@ -218,23 +252,23 @@ def scan_skills(manifests):
                     elif isinstance(error, json.JSONDecodeError):
                         reason = "The scanner wrote invalid JSON. Check the pinned tool and retry."
                     elif isinstance(error, subprocess.CalledProcessError):
-                        reason = "Git could not read the files for the saved-review check. Check the checkout."
+                        reason = "Git could not read the files. Check the copy used for this scan."
                     else:
-                        reason = "The report lacks valid findings or coverage data, or conflicts with the exit status."
+                        reason = "Check the alerts and scan gaps. Do they match the exit code?"
                     print(f"Invalid skill report for {manifest!r} (exit {status}). {reason}", file=sys.stderr)
                     failure = failure or 1
                     continue
                 if status and report["issues"]:
                     explain_skill_findings(manifest, report["issues"])
                 elif status:
-                    print(f"SkillSpector returned exit {status} for {manifest!r} without reporting a finding. "
-                          "Check the private report and reproduce the scan before editing the skill.", file=sys.stderr)
-            elif status:
+                    print(f"SkillSpector gave exit code {status} for {manifest!r} but listed no alerts. "
+                          "Read the private report. Try the scan again before you edit the skill.", file=sys.stderr)
+            else:
                 exit_label = str(status) if type(status) is int else "non-numeric exit"
                 print(f"SkillSpector could not finish for {manifest!r} ({exit_label}). "
-                      "The job has no verified result for this skill. Check the pinned install and retry.",
+                      "Check the tool version and try again.",
                       file=sys.stderr)
-                if not isinstance(status, int):
+                if type(status) is not int:
                     status = 1
         if status and not failure:
             failure = status

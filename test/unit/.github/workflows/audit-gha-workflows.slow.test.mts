@@ -269,7 +269,7 @@ test('scans the consumer commit with the pinned workflow tools', { timeout: 15_0
     `https://github.com/SocketDev/workflows/blob/${workflowSha}/README.md#fix-a-failed-check`,
   )
   expect(env.AUDIT_REVIEW).toContain('open a PR in SocketDev/workflows')
-  expect(env.AUDIT_REVIEW).toContain('Keep private details out')
+  expect(env.AUDIT_REVIEW).toContain('Keep details private.')
   expect(env.AUDIT_REVIEW).toContain('/reviewing-audits')
   expect(env.AUDIT_SKILL_GUIDE).toBe(
     `https://github.com/SocketDev/workflows/blob/${workflowSha}/.claude/skills/reviewing-audits/references/skill.md`,

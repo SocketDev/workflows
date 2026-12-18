@@ -1,38 +1,46 @@
 # Ask for a review
 
-This repo is public. Keep names, links, file paths, rule IDs, counts, logs,
-and reports out of the branch name, commit, PR, and comments. Give the
-reviewer the evidence in private.
+This repo is public. Share proof in private. Keep names, paths, links,
+rule IDs, counts, logs, and reports out of the branch name, commit, PR,
+and comments.
 
-1. Run `git status --short` in `workflows`. If you see any files, use a fresh
-   clone. Check that `origin` points to `SocketDev/workflows` with `git remote get-url origin`.
-   Run `git fetch origin master` and `git switch --no-track -c review-audit origin/master`.
-2. Make just one change. The script only prints a preview.
-   - **A file name and a list.** Open that file in `scripts/baselines/`.
-     If it is new, paste the JSON below the file name. If it exists, add
-     only the new hashes to the matching list. Add the list if it is missing.
-     Keep the other entries.
-   - **Two hashes.** Add the pair to `reviewedFiles` in
-     `scripts/reviewed-triggers.mts`. If the first hash is there, update
-     its pair. Keep the order.
-3. If nothing changed, stop. Check that the job used the latest workflow.
-4. Stage just that file with `git add -- path-to-file`. Replace `path-to-file`
-   with the file you edited. Run `git diff --cached`. You should see only
-   the hashes and the lines needed to hold them. If you see more, stop.
-5. Use the title below for the commit. Run `git log --oneline origin/master..HEAD`
-   and `git diff origin/master...HEAD`. Expect one commit and just the change
-   you checked. Stop if you see any other work.
-6. With permission, run `git push -u origin review-audit`. [Open a PR](https://github.com/SocketDev/workflows/compare/master...review-audit)
-   with the title and text below.
+## Start a branch
 
-**Title**
+In `workflows`, run `git status --short`. If it lists files, use a fresh clone.
+Run `git remote get-url origin`. Check that it points to `SocketDev/workflows`.
 
-`fix(ci): record a reviewed audit result`
+Pick a free branch name. Use it in place of `review-audit-1` below.
 
-**Summary**
+```sh
+git fetch origin master
+git switch --no-track -c review-audit-1 origin/master
+```
 
-Use the [security exception PR template](../../../../.github/PULL_REQUEST_TEMPLATE/security-exception.md).
-On GitHub, add `?template=security-exception.md` to the compare page URL to load it.
+## Add the hashes
+
+The tool prints a preview. Pick the case that fits.
+
+- **A file name and a list.** Open the named file in `scripts/baselines/`.
+  For a new file, paste the JSON below the name. For an old file, add
+  just the new hashes to the right list. Make the list if needed.
+  Keep the rest.
+- **Two hashes.** Add the pair to `reviewedFiles` in `scripts/reviewed-triggers.mts`.
+  If the first hash is there, update its pair. Keep the same order.
+
+If there's no change, stop. Check which workflow ran.
+
+## Check the patch
+
+1. Run `git add -- path-to-file` with the path you changed.
+   Run `git diff --cached`. Stop if you see more than the hashes
+   and the lines that hold them.
+2. Use `fix(ci): save a reviewed scan result` for the commit and PR title.
+   Run `git log --oneline origin/master..HEAD` and `git diff origin/master...HEAD`.
+   Check for one commit and only the change you saw.
+3. Draft the PR with the [review form](../../../../.github/PULL_REQUEST_TEMPLATE/security-exception.md).
+   Show it to the user. Wait for the user's OK to push and post.
+4. Run `git push -u origin review-audit-1`. Open a PR to `master`.
+   Add `?template=security-exception.md` to the compare URL to load the form.
 
 Ask the workflow owners to check the PR. Keep the review folder private.
-Delete the temporary copy and reports when the review is done.
+When the review ends, delete the temp copy and reports.

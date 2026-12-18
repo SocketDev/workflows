@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
+from functools import cache
 from itertools import islice
 from pathlib import Path
 
@@ -96,25 +98,59 @@ def trusted_base(repo, run_id, base, branch, receipt, get=api):
     return False
 
 
-def has_indirect_inputs(commit, roots):
-    return any(
-        entry.startswith((b"120000 ", b"160000 "))
-        for entry in git("--literal-pathspecs", "ls-tree", "-rz", commit, "--", *roots).split(b"\0")
-    )
+def skill_tree(commit, roots):
+    return git("--literal-pathspecs", "ls-tree", "-rz", commit, "--", *roots).split(b"\0")
+
+
+def shared_changes(tree, changed, roots):
+    declarations = [entry for entry in tree if entry.endswith(b"/SKILL.inputs.json")]
+    if not declarations:
+        return set()
+    inputs = runpy.run_path(str(Path(__file__).with_name("inputs.py")))
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+
+    @cache
+    def read_list(oid):
+        # Check each list once, even if Git lacks its contents.
+        try:
+            if int(git("cat-file", "-s", oid, env=env)) <= inputs["MAX_DECLARATION"]:
+                return git("cat-file", "blob", oid, env=env)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            pass
+        return None
+
+    selected = set()
+    for entry in declarations:
+        metadata, name = entry.split(b"\t", 1)
+        root = name.rpartition(b"/")[0]
+        if root not in roots:
+            continue
+        data = read_list(metadata.split()[2])
+        if data is None:
+            selected.add(root)
+            continue
+        try:
+            paths = inputs["parse_inputs"](data, Path(os.fsdecode(root)))
+            if any(os.fsencode(path) in changed for path in paths):
+                selected.add(root)
+        except (ValueError, RecursionError):
+            selected.add(root)
+    return selected
 
 
 def changed_skills(base, skills):
     roots = {skill.rpartition(b"/")[0] for skill in skills}
     # A top-level SKILL.md covers the entire repository.
-    if b"" in roots:
-        roots.clear()
-    if has_indirect_inputs("HEAD", roots) or has_indirect_inputs(base, roots):
-        return skills
-    changed = git(
+    paths = [] if b"" in roots else roots
+    tree = skill_tree("HEAD", paths)
+    for entries in (tree, skill_tree(base, paths)):
+        if any(entry.startswith((b"120000 ", b"160000 ")) for entry in entries):
+            return skills
+    changed = set(git(
         "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
         base, "HEAD", "--",
-    ).split(b"\0")
-    directories = set()
+    ).split(b"\0"))
+    directories = shared_changes(tree, changed, roots)
     for file in filter(None, changed):
         if file.rpartition(b"/")[2] == b".gitattributes":
             return skills

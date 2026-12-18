@@ -43,7 +43,7 @@ scan() {
   jq -ce '.summary | {filesScanned, totalFindings, critical, high, medium, low, info}
       | select(all(.[]; type == "number"))' "$report" 2>/dev/null || {
     local summary_status=$?
-    echo "AgentShield did not produce a valid report (scanner exit $status). Check the pinned install and retry the same commit." >&2
+    echo "AgentShield did not produce a valid report (scanner exit $status). Check the tool version. Scan the same commit again." >&2
     return "$summary_status"
   }
   if [[ "$status" == 2 ]]; then
@@ -51,7 +51,7 @@ scan() {
     return $?
   fi
   if [[ "$status" != 0 ]]; then
-    echo "AgentShield could not finish (exit $status). The scan did not establish whether this commit is safe. Check the pinned install and retry." >&2
+    echo "AgentShield could not finish (exit $status). Check the tool version. Scan the same commit again." >&2
   fi
   return "$status"
 }

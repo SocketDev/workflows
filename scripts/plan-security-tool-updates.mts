@@ -141,7 +141,7 @@ async function main(planFile: string) {
   }
   if (updates.length) await fs.writeFile(manifest, JSON.stringify(tools, null, 2) + '\n')
   await fs.writeFile(planFile, updates.join('\n') + (updates.length ? '\n' : ''))
-  console.log(notes.join('\n') || 'No scanner updates or known advisories for the direct pins.')
+  console.log(notes.join('\n') || 'No tool updates found. OSV lists no alerts for the pinned tools.')
 }
 
 if (import.meta.main) {

@@ -174,7 +174,7 @@ jobs:
             -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" --silent
           gh api graphql --input "$RUNNER_TEMP/commit-request.json"
           {
-            printf '%s\n\n' 'These pins keep the shared audit tools up to date. This PR updates releases that have cleared the seven-day soak and refreshes their verified locks.'
+            printf '%s\n\n' 'This PR updates the scan tools and their lock files. Each new release is at least seven days old.'
             cat "$RUNNER_TEMP/scanner-summary"
           } > "$RUNNER_TEMP/pr-body"
           gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$branch" \
