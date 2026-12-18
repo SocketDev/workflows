@@ -10,11 +10,11 @@
     "version": "2.7.0"
   },
   "skillspector": {
-    "version": "2.14.0",
+    "version": "2.13.8",
     "archive": {
-      "lockSha256": "f103724b99d0135ea2d1683c3ff7aab25e6d1010bdf48b9b2c755d683bbc8507",
-      "patchSha256": "216498338b73d53080a4d5c781d31b37c4fc44a9fa4f7c8006be1e983bcb87a6",
-      "archiveSha256": "ffa309e8e08826ee4175deeb9d120986b4ff736de42c965d83ee5617afb9d407"
+      "lockSha256": "0b26625119c5155c4e99481923bd57b4c9f7145566c507521a14dac5f4b7a508",
+      "patchSha256": "878e9f8ed4eb65406e9b02b3add67d7fdf58318c327429f27e34f4238ef12b2f",
+      "archiveSha256": "4290a03e301807af2dd3ea696b02312767d86144aa3c28f966f83ef625e054b1"
     }
   },
   "zizmor": {
