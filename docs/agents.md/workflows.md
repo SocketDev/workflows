@@ -1,11 +1,12 @@
 # Workflows
 
-- Give each workflow one purpose. Pick the right triggers and make job
-  dependencies clear. Reuse shared workflows and composite actions.
-- Use `.yml` or `.yaml`, two spaces, and kebab-case names. Keep quotes and
-  lists consistent. Explain complex steps and conditions.
-- Scope environment variables narrowly. Use artifacts to pass files between
-  jobs. Cache verified inputs and run independent jobs in parallel.
-- Keep supported Node versions in the test matrix. Keep `tsgo` in place.
-- For cross-platform jobs, test Windows and POSIX shells, paths, environment
-  variables, and file operations. Preserve compatibility unless asked to break it.
+- Give each workflow one task. Pick the right events. Show which jobs
+  must run first. Reuse shared workflows and composite actions.
+- Use `.yml` or `.yaml`, two spaces, and `kebab-case` names. Use one style
+  for quotes and lists. Explain hard steps and rules.
+- Set each variable only where you need it. Pass files as artifacts.
+  Cache inputs you checked. Run jobs side by side when they can run alone.
+- Test each Node.js version we support. Keep `tsgo` in place.
+- For jobs on more than one OS, test Windows and POSIX shells.
+  Check paths, env vars, and file tasks on each. Keep what works
+  unless the user asks for a break in support.

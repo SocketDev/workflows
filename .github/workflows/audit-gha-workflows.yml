@@ -144,7 +144,7 @@ jobs:
             echo "WORKFLOW_TOOLS=$tools"
             echo "AUDIT_GUIDE=$guide#fix-a-failed-check"
             echo "AUDIT_SKILL_GUIDE=https://github.com/SocketDev/workflows/blob/$WORKFLOW_SHA/.claude/skills/reviewing-audits/references/skill.md"
-            echo "AUDIT_REVIEW=If the code is safe, check the alert in private. To ask for review, open a PR in SocketDev/workflows. Keep private details out. Follow these steps or use /reviewing-audits in that repo. $guide#ask-for-an-exception"
+            echo "AUDIT_REVIEW=Check the alert in private. If the code is safe, open a PR in SocketDev/workflows. Keep details private. Use /reviewing-audits or follow the guide. $guide#ask-for-an-exception"
           } >> "$GITHUB_ENV"
       - name: Install verified Python
         if: >-
@@ -327,11 +327,11 @@ jobs:
           fi
           if [[ "$POLICY" == failure ]]; then
             if [[ "$TIMED_OUT" == true ]]; then
-              echo "::error::jactionlint hit the two-minute limit. Open 'Check workflow policy and action references'. If the log shows a rate limit, wait for it to reset before you retry."
+              echo "::error::jactionlint hit the two-minute limit. Open 'Check workflow policy and action references'. If you hit a rate limit, wait for it to reset."
             elif [[ "$GITHUB_REPOSITORY" == SocketDev/workflows ]]; then
-              echo "::error::Open 'Check workflow policy and action references'. All jactionlint findings block this repo. Follow the rule link or fix the first tool error."
+              echo "::error::Open 'Check workflow policy and action references'. All jactionlint findings block this repo. Open the rule link or fix the first tool error."
             else
-              echo "::error::Open 'Check workflow policy and action references'. Policy findings only warn here. Look for a tool error or a failed lookup. For a missing action, check the repo, path, and version in uses."
+              echo "::error::Open 'Check workflow policy and action references'. Policy findings only warn here. Check for tool or lookup errors. Check the repo, path, and version in uses."
             fi
           fi
           if [[ "$SECURITY" == failure ]]; then
@@ -343,7 +343,7 @@ jobs:
             if [[ -n "$ONLINE_REASON" ]]; then echo "::error::zizmor online scan: $ONLINE_REASON"; fi
           fi
           if [[ "$CLAUDE" == failure ]]; then
-            echo "::error::AgentShield blocked this audit. Open 'Scan Claude configuration' for the reason, scanned commit, and private scan steps."
+            echo "::error::AgentShield blocked this audit. Open 'Scan Claude configuration' to see why. Find the commit and steps for a private scan there."
           fi
           echo "See $AUDIT_GUIDE for help."
           exit 1

@@ -528,7 +528,7 @@ test('names failed scans and keeps both zizmor results in the last step', () => 
   expect(result.stdout).toContain('Check workflow syntax')
   expect(result.stdout).not.toContain('Check workflow policy')
   expect(result.stdout).toContain(
-    "Open 'Scan Claude configuration' for the reason, scanned commit, and private scan steps.",
+    "Open 'Scan Claude configuration' to see why. Find the commit and steps for a private scan there.",
   )
   expect(result.stdout).toContain('Audit workflow security')
   expect(result.stdout).toContain('zizmor offline scan: build.yml:4 [dangerous-triggers]')
@@ -692,7 +692,7 @@ test.each([
   [124, 'SkillSpector exceeded the 15-minute scan limit.'],
   [137, 'Check the job time and runner logs'],
   [2, 'Fix the first scan error'],
-  [1, 'Check the messages above for scan gaps or new findings'],
+  [1, 'Check the log for gaps or alerts'],
   [0, ''],
 ] as const)('shows the guide only for a failed skill scan (exit %i)', async (code, hint) => {
   const { root } = await temporaryRepo()

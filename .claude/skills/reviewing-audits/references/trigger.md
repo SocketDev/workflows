@@ -1,13 +1,14 @@
 # Check what starts a workflow
 
-1. Check the rule name. Only `dangerous-triggers` can use this review.
-   First try a safer event. For Claude on comments, see if the
-   [shared file](../../../../approved-workflows/claude-comment.yml) fits.
-2. Read the whole workflow. Trace each job that has secrets or can write.
-   If it can run code from a PR or act on untrusted input, stop and fix it.
-   If you are unsure, ask an owner in private.
-3. Install the pinned zizmor from this trusted checkout on your private Linux machine.
-   Run these commands from `workflows` after the setup steps.
+Only `dangerous-triggers` can get this review. Try a safer event first.
+For Claude on comments, check the [shared workflow](../../../../approved-workflows/claude-comment.yml).
+
+Read the whole file. Trace each job that can write or read secrets.
+If it can run PR code or act on input you can't trust, stop.
+Fix that risk first. If in doubt, ask an owner in private.
+
+[Get a clean copy](setup.md). Run these steps from `workflows`.
+They install the pinned `zizmor` and scan the file.
 
 ```sh
 RUNNER_TEMP="$work" bash scripts/install-scanners.sh zizmor
@@ -15,12 +16,13 @@ IFS= read -r -p 'Workflow path: ' file
 python3.12 -I scripts/review-audit.py "$work" "$repo" "$sha" trigger "$file" --scan
 ```
 
-4. Read `$work/reports/trigger.json` in private. Then ask for the exception hashes.
+Read `$work/reports/trigger.json` in private.
+Check the alert and file before you get the hashes.
 
 ```sh
 python3.12 -I scripts/review-audit.py "$work" "$repo" "$sha" trigger "$file"
 ```
 
-The first hash ties the repo to the path. The second matches the exact file.
-The helper requires a `dangerous-triggers` alert for that file. All other rules
-still apply in CI.
+The first hash links the repo and path. The next one checks the file.
+Both need a `dangerous-triggers` alert for that path.
+CI still checks all other rules.

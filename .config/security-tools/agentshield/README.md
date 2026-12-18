@@ -1,26 +1,25 @@
 # AgentShield
 
-This directory is the npm project used to build the AgentShield archive for
-workflow audits. [`package.json`](package.json) pins `ecc-agentshield` and its
-dependency overrides. [`package-lock.json`](package-lock.json) pins the exact
-tarball URLs and integrity hashes for AgentShield and its dependencies.
+This folder holds the files we use to pack AgentShield for CI.
 
-The [packaging script](../../../scripts/agentshield/package.sh) installs the
-locked tree with `npm ci` and packs it into `agentshield.tar.gz`. Other repos
-fetch it from GHCR. If the download fails, they run `npm ci`. A bad hash stops
-the job. This repo runs `npm ci` on each audit.
+- [package.json](package.json) sets the version of `ecc-agentshield` and the three pins below.
+- [package-lock.json](package-lock.json) lists the exact files to fetch and their hashes.
+
+The [build script](../../../scripts/agentshield/package.sh) runs `npm ci`.
+It packs `node_modules` in `agentshield.tar.gz`. Other repos can use a
+cached copy or fetch it from GHCR. If they can't get it, they run `npm ci`.
+A bad hash stops the job. This repo runs `npm ci` in its test step.
 
 ## Dependency overrides
 
-A Socket scan flagged dependencies in AgentShield’s npm install. We set
-these overrides in [package.json](package.json).
+A Socket scan flagged three packages in the install.
+We set these versions in [package.json](package.json).
 
-- `zod` from `3.25.76` to `4.6.7`. The old version had a high-severity
-  memory exhaustion advisory.
-  [Zod on Socket](https://socket.dev/npm/package/zod/overview/3.25.76) ·
-  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
-- `glob` from `11.1.0` to `14.0.7`. The maintainer deprecated the old version.
-  [glob on Socket](https://socket.dev/npm/package/glob/overview/11.1.0)
-- `formdata-node` from `4.4.1` to `6.0.3`. The upgrade removes the deprecated
-  `node-domexception@1.0.0` dependency.
-  [node-domexception on Socket](https://socket.dev/npm/package/node-domexception/overview/1.0.0)
+| Package | From | To | Why |
+| --- | --- | --- | --- |
+| [`zod`](https://socket.dev/npm/package/zod/overview/3.25.76) | `3.25.76` | `4.6.7` | A large input could [use up memory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5). |
+| [`glob`](https://socket.dev/npm/package/glob/overview/11.1.0) | `11.1.0` | `14.0.7` | The author no longer supports the old release. |
+| `formdata-node` | `4.4.1` | `6.0.3` | Drops [`node-domexception@1.0.0`](https://socket.dev/npm/package/node-domexception/overview/1.0.0), which its author retired. |
+
+The weekly job checks the [tools in the manifest](../manifest.json).
+It keeps these three pins as is. Check them by hand when you bump AgentShield.
