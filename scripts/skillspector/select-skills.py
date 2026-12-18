@@ -8,10 +8,12 @@ import re
 import runpy
 import subprocess
 import sys
+import time
 from functools import cache
 from itertools import islice
 from pathlib import Path
 
+MAX_LIST_FETCHES = 8
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")
 
@@ -53,7 +55,7 @@ def has_receipt(repo, run, receipt, get):
         "?per_page=100"
     )
     for job in jobs["jobs"]:
-        if (job["name"] != "Audit Skills"
+        if (job["name"] not in {"Audit Skills", "Audit Repo Skills"}
                 or job["conclusion"] != "success"):
             continue
         steps = {step["name"]: step["conclusion"] for step in job["steps"]}
@@ -102,19 +104,56 @@ def skill_tree(commit, roots):
     return git("--literal-pathspecs", "ls-tree", "-rz", commit, "--", *roots).split(b"\0")
 
 
-def shared_changes(tree, changed, roots):
+def fetch_list(oid, limit, timeout, env):
+    # Request the raw Git blob. A path or branch could point to a different list.
+    repo = env.get("GITHUB_REPOSITORY", "")
+    token = env.get("GH_TOKEN")
+    if not token or not REPO.fullmatch(repo) or not SHA.fullmatch(oid):
+        return None
+    command = [
+        "curl", "--disable", "--fail", "--silent",
+        "--max-time", str(min(2, timeout)),
+        "--max-filesize", str(limit), "--header", "@-",
+        "--header", "Accept: application/vnd.github.raw+json",
+        f"https://api.github.com/repos/{repo}/git/blobs/{oid}",
+    ]
+    try:
+        data = subprocess.check_output(
+            command, input=f"Authorization: Bearer {token}\n".encode(),
+            stderr=subprocess.DEVNULL, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(data) > limit:
+        return None
+    header = f"blob {len(data)}\0".encode()
+    actual = hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+    return data if actual == oid else None
+
+
+def shared_changes(tree, changed, roots, env):
     declarations = [entry for entry in tree if entry.endswith(b"/SKILL.inputs.json")]
     if not declarations:
         return set()
     inputs = runpy.run_path(str(Path(__file__).with_name("inputs.py")))
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    local = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    limit = inputs["MAX_DECLARATION"]
+    remaining = MAX_LIST_FETCHES
+    deadline = time.monotonic() + 3
 
     @cache
     def read_list(oid):
-        # Check each list once, even if Git lacks its contents.
+        nonlocal remaining
         try:
-            if int(git("cat-file", "-s", oid, env=env)) <= inputs["MAX_DECLARATION"]:
-                return git("cat-file", "blob", oid, env=env)
+            if int(git("cat-file", "-s", oid, env=local)) <= limit:
+                return git("cat-file", "blob", oid, env=local)
+        except subprocess.CalledProcessError:
+            # Keep each curl call within the shared budget. curl's minimum
+            # useful timeout is one millisecond.
+            timeout = deadline - time.monotonic()
+            if env and remaining and timeout >= 0.001:
+                remaining -= 1
+                return fetch_list(oid.decode("ascii"), limit, timeout, env)
         except (ValueError, OSError, subprocess.SubprocessError):
             pass
         return None
@@ -138,7 +177,7 @@ def shared_changes(tree, changed, roots):
     return selected
 
 
-def changed_skills(base, skills):
+def changed_skills(base, skills, env=None):
     roots = {skill.rpartition(b"/")[0] for skill in skills}
     # A top-level SKILL.md covers the entire repository.
     paths = [] if b"" in roots else roots
@@ -150,13 +189,14 @@ def changed_skills(base, skills):
         "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
         base, "HEAD", "--",
     ).split(b"\0"))
-    directories = shared_changes(tree, changed, roots)
+    directories = set()
     for file in filter(None, changed):
         if file.rpartition(b"/")[2] == b".gitattributes":
             return skills
         while file:
             file = file.rpartition(b"/")[0]
             directories.add(file)
+    directories.update(shared_changes(tree, changed, roots - directories, env))
     return [skill for skill in skills
             if skill.rpartition(b"/")[0] in directories]
 
@@ -196,7 +236,7 @@ def select(skills, receipt, env, cache=None):
             "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
             "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {token}",
         })
-    selected = changed_skills(base, skills)
+    selected = changed_skills(base, skills, env)
     if selected == skills:
         return skills
     tree = git("rev-parse", f"{base}^{{tree}}").strip().decode("ascii")
