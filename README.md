@@ -33,8 +33,12 @@ an old alert block the PR again.
   versions to OSV. CI uses local lists unless `SOCKET_LIVE_OSV` is `true`.
   CI also sets `--fail-on-findings` and `--fail-on-incomplete`.
 
-Fix the cause and push the change. If a rule flags safe code,
-[ask for a review](#ask-for-an-exception).
+Fix the line that caused the alert. Run the same check again.
+If the code is safe, [ask for a review](#ask-for-an-exception).
+
+For AgentShield and SkillSpector, start with the failed step.
+Use the guide in the log to see the full report in private.
+If the scan missed files or did not finish, fix the scan first.
 
 ### Pass only the secrets a called workflow needs
 

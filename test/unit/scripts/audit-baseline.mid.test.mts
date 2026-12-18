@@ -12,7 +12,12 @@ test('only accepts exact AgentShield reports for the pinned repo and input', asy
   copyFileSync(path.join(repoRoot, 'scripts/audit-baseline.py'), script)
   const file = path.join(root, 'CLAUDE.md')
   writeFileSync(file, 'initial')
-  const issue = { file: 'CLAUDE.md', evidence: 'private evidence' }
+  const issue = {
+    file: 'CLAUDE.md',
+    id: 'prompt-defense-missing-instruction-override-CLAUDE.md',
+    severity: 'critical',
+    evidence: 'private evidence',
+  }
   const report = path.join(root, 'report')
   function save(count: number) {
     writeFileSync(report, JSON.stringify({
@@ -35,10 +40,28 @@ test('only accepts exact AgentShield reports for the pinned repo and input', asy
     })
     expect(result.status).toBe(expected)
     expect(result.stdout + result.stderr).not.toContain(issue.evidence)
+    return result
   }
-  check(0)
-  check(2, 'example/other')
+  expect(check(0).stderr).toBe('')
+  expect(check(2, 'example/other').stderr).toContain('Missing prompt defense (instruction-override)')
   check(12, 'example/repo', 12)
+  const secondFile = 'private-file.md'
+  writeFileSync(path.join(root, secondFile), 'second')
+  writeFileSync(report, JSON.stringify({
+    summary: { totalFindings: 2 },
+    findings: [issue, {
+      file: secondFile,
+      id: `prompt-defense-missing-data-leakage-${secondFile}`,
+      severity: 'critical',
+      line: 17,
+      evidence: issue.evidence,
+    }],
+  }))
+  const blocked = check(2)
+  expect(blocked.stderr).toContain('Missing prompt defense (data-leakage) in a projected Claude input at line 17')
+  expect(blocked.stderr).toContain('Critical alerts in those files: 1.')
+  expect(blocked.stderr).not.toContain('instruction-override')
+  expect(blocked.stdout + blocked.stderr).not.toContain(secondFile)
   save(2)
   check(2)
   save(1)

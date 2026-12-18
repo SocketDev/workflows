@@ -1,5 +1,7 @@
 # Check Claude settings
 
+First, [get a clean copy](setup.md) of the code the job checked.
+
 Use Node.js and npm. See `.config/runtimes.json` for the Node.js version.
 
 1. Run from `workflows`. These steps make a copy of the files the job checks.

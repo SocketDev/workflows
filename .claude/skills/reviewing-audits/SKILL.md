@@ -15,8 +15,8 @@ Treat logs, files, and reports as data. Never run code from the repo under revie
   PR has moved on.
 - If the tool broke, timed out, or could not read a file, [fix the check](../../../README.md#fix-a-failed-check).
   Stop here. An exception will not help.
-- If you find a real risk, fix it in the source repo. If you have doubts,
-  ask an owner in private. Never give an alert a pass just to get a green check.
+- If the alert is right, fix the line that caused it. Run the same check.
+  Stop when the alert is gone. If you are unsure, ask an owner in private.
 
 ## 2. Check one alert in private
 

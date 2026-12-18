@@ -343,7 +343,7 @@ jobs:
             if [[ -n "$ONLINE_REASON" ]]; then echo "::error::zizmor online scan: $ONLINE_REASON"; fi
           fi
           if [[ "$CLAUDE" == failure ]]; then
-            echo "::error::AgentShield failed. Open 'Scan Claude configuration'. Check the hooks, settings, and any rules from AGENTS.md. A local scan may differ from CI. Keep the report private. $AUDIT_REVIEW"
+            echo "::error::AgentShield blocked this audit. Open 'Scan Claude configuration' for the reason, scanned commit, and private scan steps."
           fi
           echo "See $AUDIT_GUIDE for help."
           exit 1
