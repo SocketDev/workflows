@@ -1,0 +1,60 @@
+name: Check SkillSpector
+on:
+  pull_request:
+    paths:
+      - .config/runtimes.json
+      - .config/security-tools/manifest.json
+      - .config/security-tools/skillspector.txt
+      - .github/workflows/check-skillspector.yml
+      - scripts/archive-pin.sh
+      - scripts/audit-baseline.py
+      - scripts/install-node.sh
+      - scripts/install-python.sh
+      - scripts/install-scanners.sh
+      - scripts/scan-skills.py
+      - scripts/scanner_wheels.py
+      - scripts/skillspector/**
+      - test/unit/scripts/skillspector/coverage_fixture.py
+concurrency:
+  group: check-skillspector-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOCKET_LIVE_OSV: 'false'
+      OTEL_SDK_DISABLED: 'true'
+      LANGSMITH_TRACING: 'false'
+    steps:
+      - name: Fetch the proposed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xz --strip-components=1
+      - name: Install verified Python
+        run: bash scripts/install-python.sh
+      - name: Install verified Node.js
+        run: bash scripts/install-node.sh
+      - name: Build and verify the candidate archive
+        run: |
+          bash scripts/skillspector/package.sh
+          source scripts/archive-pin.sh
+          archive_pin skillspector
+          verify_archive "$RUNNER_TEMP/$archive"
+      - name: Check the wheel install
+        run: |
+          "$RUNNER_TEMP/security-tools/bin/python" -I -B \
+            test/unit/scripts/skillspector/coverage_fixture.py
+      - name: Check the archived install
+        run: |
+          archive_venv="$RUNNER_TEMP/skill-archive"
+          python3.12 -I -m venv --without-pip "$archive_venv"
+          tar --zstd -xf "$RUNNER_TEMP/skillspector.tar.zst" \
+            -C "$archive_venv/lib/python3.12/site-packages"
+          "$archive_venv/bin/python" -I -B \
+            test/unit/scripts/skillspector/coverage_fixture.py
