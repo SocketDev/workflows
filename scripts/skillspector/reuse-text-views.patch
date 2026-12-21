@@ -1,7 +1,7 @@
-Backport NVIDIA/SkillSpector#1413 (d4ca6ed6160369e7b8c68168a99719a661194b81).
+Backport NVIDIA/SkillSpector#1413 (d4ca6ed6160369e7b8c68168a99719a661194b81) for SkillSpector 2.14.0.
 
 diff --git a/src/skillspector/artifacts.py b/src/skillspector/artifacts.py
-index e448bc3..a974a04 100644
+index ea625fd..d0dac37 100644
 --- a/src/skillspector/artifacts.py
 +++ b/src/skillspector/artifacts.py
 @@ -26,6 +26,7 @@ from typing import NamedTuple, NotRequired
@@ -12,7 +12,7 @@ index e448bc3..a974a04 100644
  from skillspector.unicode_confusables import ASCII_CONFUSABLE_SKELETON
 
 
-@@ -2645,6 +2646,17 @@ def security_text_views(
+@@ -2652,6 +2653,17 @@ def security_text_views(
      check_runtime: Callable[[], None] | None = None,
  ) -> tuple[SecurityTextView, ...]:
      """Return distinct raw, normalized, and compact views deterministically."""
