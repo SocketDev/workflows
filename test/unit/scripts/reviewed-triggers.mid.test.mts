@@ -8,9 +8,11 @@ import { partition } from '../../../scripts/reviewed-triggers.mts'
 import { temporaryRepo } from '../../helpers/repo.mts'
 
 test.each([
-  ['example/repo', 'reviewed', true],
+  ['example/repo', 'current', true],
+  ['example/repo', 'next', true],
   ['example/repo', 'modified', false],
-  ['SocketDev/other', 'reviewed', false],
+  ['SocketDev/other', 'current', false],
+  ['SocketDev/other', 'next', false],
 ])('checks the repo and content for %s (%s)', async (repository, content, approved) => {
   const { root } = await temporaryRepo()
   const inputs = path.join(root, 'audit-files')
@@ -19,7 +21,7 @@ test.each([
   writeFileSync(inputs, filename + '\0other name.yaml\0')
   const digest = (value: string) => createHash('sha256').update(value).digest('hex')
   const reviewed = new Map([
-    [digest('example/repo\0' + filename), digest('reviewed')],
+    [digest('example/repo\0' + filename), { current: digest('current'), next: digest('next') }],
   ])
   partition(inputs, repository, reviewed)
   expect(readFileSync(inputs + '.reviewed', 'utf8')).toBe(approved ? filename + '\0' : '')

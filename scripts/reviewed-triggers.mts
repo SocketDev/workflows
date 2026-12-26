@@ -4,23 +4,29 @@ import path from 'node:path'
 
 import { repoRoot } from './paths/repo.mts'
 
-// Existing entries identify one repository, workflow path, and file digest.
-const reviewedFiles = new Map([
+type Review = { current: string; next?: string }
+
+// Each key identifies one repository and workflow path. `next` holds a reviewed
+// change that has not merged yet, so both versions pass until it does.
+const reviewedFiles = new Map<string, Review>([
   [
     'b144fe48ae1eab9cff40db306047fe179a4414a74507050c7495d426c50624e6',
-    '6d8c8b6fb96fa264949e435070466112cdeafd0ced4a4d6f98ab656e657d3896',
+    { current: '6d8c8b6fb96fa264949e435070466112cdeafd0ced4a4d6f98ab656e657d3896' },
   ],
   [
     '6730c5a7c6ed188d2dd8f5a6847d3e48afd8567085b30460100bfc8418b1751f',
-    'e3d9bae6760acf81e5ccd1d19141f977800633a46a39c3c33d035297b6439de1',
+    { current: 'e3d9bae6760acf81e5ccd1d19141f977800633a46a39c3c33d035297b6439de1' },
   ],
   [
     '475875a8297edfc1fdd941b0e2dae37abd592477945476a89d775a90dee29328',
-    'fdc87ea361df32cb23e854abf00b3b1642813a86c415878c46381bd18e85afd2',
+    {
+      current: 'fdc87ea361df32cb23e854abf00b3b1642813a86c415878c46381bd18e85afd2',
+      next: 'a39e24b5027cea6f7157d71828c50ec7e089a4f95850c2afdc2bc2b439b61761',
+    },
   ],
   [
     '6a5fb5da63096cfe6238ec667675c6513a82c8814b9e62581c21f7e190f67d2d',
-    'b8f5fee3e34b5c90cd30a766faf74635dd04665a191ceef0e7d3bc9d9ab1d1cf',
+    { current: 'b8f5fee3e34b5c90cd30a766faf74635dd04665a191ceef0e7d3bc9d9ab1d1cf' },
   ],
 ])
 
@@ -73,15 +79,17 @@ export function partition(
 
     const filename = file.subarray(file.lastIndexOf(47 /* / */) + 1)
     const copyDigest = copies.get(filename.toString())
-    const reviewedDigest = reviewed.get(sha256(repo, nul, file))
+    const review = reviewed.get(sha256(repo, nul, file))
     let approved = false
     // lstat rejects symlinks even if their targets contain approved bytes.
-    if ((copyDigest || reviewedDigest) && lstatSync(file).isFile()) {
+    if ((copyDigest || review) && lstatSync(file).isFile()) {
       const contents = readFileSync(file)
+      const digest = sha256(contents)
       approved =
         (copyDigest !== undefined &&
           sha256(filename, nul, contents) === copyDigest) ||
-        (reviewedDigest !== undefined && sha256(contents) === reviewedDigest)
+        digest === review?.current ||
+        digest === review?.next
     }
     const output = approved ? matched : regular
     output.push(file, nul)
