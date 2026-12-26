@@ -25,7 +25,11 @@ The tool prints a preview. Pick the case that fits.
   just the new hashes to the right list. Make the list if needed.
   Keep the rest.
 - **Two hashes.** Add the pair to `reviewedFiles` in `scripts/reviewed-triggers.mts`.
-  If the first hash is there, update its pair. Keep the same order.
+  Use the first hash as the key. Save the second as `current`.
+  If the key is there, keep `current` and save the new hash as `next`.
+  Both versions pass, so other PRs keep working until the change merges.
+  If `next` is in use, keep the hash of the file on the default branch
+  as `current`.
 
 If there's no change, stop. Check which workflow ran.
 
