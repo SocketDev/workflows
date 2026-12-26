@@ -19,7 +19,10 @@ const reviewedFiles = new Map<string, Review>([
   ],
   [
     '475875a8297edfc1fdd941b0e2dae37abd592477945476a89d775a90dee29328',
-    { current: 'fdc87ea361df32cb23e854abf00b3b1642813a86c415878c46381bd18e85afd2' },
+    {
+      current: 'fdc87ea361df32cb23e854abf00b3b1642813a86c415878c46381bd18e85afd2',
+      next: 'a39e24b5027cea6f7157d71828c50ec7e089a4f95850c2afdc2bc2b439b61761',
+    },
   ],
   [
     '6a5fb5da63096cfe6238ec667675c6513a82c8814b9e62581c21f7e190f67d2d',
